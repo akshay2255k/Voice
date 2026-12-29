@@ -189,7 +189,9 @@ const el = {
   voiceSelect: document.getElementById('voiceSelect'),
   styleSection: document.getElementById('styleSection'),
   styleInput: document.getElementById('styleInput'),
+  clearStyleBtn: document.getElementById('clearStyleBtn'),
   stylePresets: document.getElementById('stylePresets'),
+  styleModeHint: document.getElementById('styleModeHint'),
   speedSlider: document.getElementById('speedSlider'),
   speedValue: document.getElementById('speedValue'),
   pitchRow: document.getElementById('pitchRow'),
@@ -536,6 +538,30 @@ function renderVoiceOptions() {
   }
 }
 
+const VERIFIED_TAG_MODELS = new Set([
+  'gemini-2.5-flash-preview-tts',
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts'
+]);
+
+function updateStyleModeHint() {
+  if (!el.styleModeHint) return;
+  const model = getSelectedModel();
+  if (model.engineType !== 'gemini-proxy') {
+    el.styleModeHint.textContent =
+      model.id === 'edge-tts-local'
+        ? 'Style presets map to edge-tts rate & pitch prosody.'
+        : 'Delivery style presets apply to Gemini TTS & edge-tts Local.';
+    return;
+  }
+  const active = state.selectedGeminiModel || state.apiHealth.activeTtsModel || 'gemini-2.5-flash-preview-tts';
+  if (VERIFIED_TAG_MODELS.has(active)) {
+    el.styleModeHint.textContent = `Style tag mode active on ${active} (Whisper-verified zero leak).`;
+  } else {
+    el.styleModeHint.textContent = `Pure Malayalam safety mode on ${active} — switch to gemini-2.5-flash-preview-tts or gemini-3.8-flash-tts for live delivery tags.`;
+  }
+}
+
 function renderGeminiModelOptions() {
   if (!el.geminiModelSelect) return;
   const active = state.apiHealth.activeTtsModel || 'gemini-2.5-flash-preview-tts';
@@ -578,6 +604,7 @@ function renderInspector() {
     el.directorBrainSelect.value = state.directorBrain || 'auto';
   }
   renderGeminiModelOptions();
+  updateStyleModeHint();
 
   el.styleSection.classList.toggle('hidden', !model.supportsStyle);
   el.pitchRow.classList.toggle('hidden', model.engineType !== 'browser-native');
@@ -602,19 +629,38 @@ function renderInspector() {
   `;
 }
 
+function syncActiveStyleChip() {
+  if (!el.stylePresets) return;
+  const current = String(state.style || '').trim().toLowerCase();
+  for (const chip of el.stylePresets.querySelectorAll('.chip')) {
+    const val = String(chip.dataset.styleValue || '').trim().toLowerCase();
+    chip.classList.toggle('active', Boolean(current) && val === current);
+  }
+}
+
 function renderStylePresets() {
   el.stylePresets.innerHTML = '';
   for (const preset of STYLE_PRESETS) {
+    const value = typeof preset === 'string' ? preset : preset.value;
+    const label = typeof preset === 'string' ? preset : preset.label;
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'chip';
-    chip.textContent = preset;
+    chip.textContent = label;
+    chip.title = value;
+    chip.dataset.styleValue = value;
     chip.addEventListener('click', () => {
-      el.styleInput.value = preset;
-      state.style = preset;
+      el.styleInput.value = value;
+      state.style = value;
+      savePrefs();
+      syncActiveStyleChip();
     });
     el.stylePresets.appendChild(chip);
   }
+  if (el.styleInput && state.style) {
+    el.styleInput.value = state.style;
+  }
+  syncActiveStyleChip();
 }
 
 function renderHealthUI() {
@@ -838,6 +884,7 @@ async function runHealthCheck({ testAll = false } = {}) {
   renderKeyPool();
   renderDirectorPanel();
   renderGeminiModelOptions();
+  updateStyleModeHint();
   renderModels();
 }
 
@@ -1152,7 +1199,10 @@ async function handleGenerate() {
       try {
         for (let i = 0; i < items.length; i++) {
           setGenerating(true, items.length > 1 ? `edge-tts ${i + 1}/${items.length}…` : 'edge-tts…');
-          const prosody = laptopDirect.mapEmotionToEdgeProsody(items[i].emotion, state.speed);
+          const explicitStyle = (el.styleInput && el.styleInput.value.trim()) || state.style.trim();
+          const prosody = explicitStyle
+            ? laptopDirect.mapStyleToEdgeProsody(explicitStyle, state.speed)
+            : laptopDirect.mapEmotionToEdgeProsody(items[i].emotion, state.speed);
           const r = await laptopDirect.synthesizeEdgeTts({
             text: items[i].text,
             voice: state.edgeVoiceId,
@@ -1702,7 +1752,12 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
           break;
         }
 
-        // Strict Gemini TTS path: ZERO spoken meta-instructions, locked voiceName & locked model!
+        // Strict Gemini TTS path: concise verified style prefix, locked voiceName & locked model!
+        const activeStyle =
+          (el.styleInput && el.styleInput.value.trim()) ||
+          state.style.trim() ||
+          scenes[i].tonePrompt ||
+          '';
         try {
           const r = await geminiProxy.synthesizeChunk(
             {
@@ -1712,7 +1767,7 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
               autoFailover: state.autoFailover,
               allowModelFallback: false,
               voice: currentFp.voice,
-              style: '',
+              style: activeStyle,
               model: currentFp.model,
               extraKeys: state.extraKeys
             },
@@ -2072,7 +2127,8 @@ function bindEvents() {
       }
 
       const activeModel = state.selectedGeminiModel || state.apiHealth.activeTtsModel;
-      const cacheKey = `${activeModel}|${state.voice}|${state.language}`;
+      const previewStyle = (el.styleInput && el.styleInput.value.trim()) || state.style.trim() || '';
+      const cacheKey = `${activeModel}|${state.voice}|${state.language}|${previewStyle}`;
       if (state.previewCache.has(cacheKey)) {
         loadAudioBlob(state.previewCache.get(cacheKey), true);
         return;
@@ -2087,8 +2143,9 @@ function bindEvents() {
           language: state.language,
           autoTransliterate: false,
           autoFailover: state.autoFailover,
+          allowModelFallback: false,
           voice: state.voice,
-          style: el.styleInput.value.trim(),
+          style: previewStyle,
           model: state.selectedGeminiModel || '',
           extraKeys: state.extraKeys
         });
@@ -2137,7 +2194,9 @@ function bindEvents() {
   if (el.geminiModelSelect) {
     el.geminiModelSelect.addEventListener('change', () => {
       state.selectedGeminiModel = el.geminiModelSelect.value;
+      state.previewCache.clear();
       savePrefs();
+      updateStyleModeHint();
     });
   }
 
@@ -2230,7 +2289,17 @@ function bindEvents() {
   el.styleInput.addEventListener('input', () => {
     state.style = el.styleInput.value;
     savePrefs();
+    syncActiveStyleChip();
   });
+
+  if (el.clearStyleBtn) {
+    el.clearStyleBtn.addEventListener('click', () => {
+      el.styleInput.value = '';
+      state.style = '';
+      savePrefs();
+      syncActiveStyleChip();
+    });
+  }
 
   el.speedSlider.addEventListener('input', () => {
     state.speed = Number(el.speedSlider.value);

@@ -10,11 +10,21 @@ export const GEMINI_VOICES = [
 ];
 
 export const STYLE_PRESETS = [
-  'warm and conversational',
-  'news anchor',
-  'energetic storyteller',
-  'calm documentary narrator',
-  'crisp tutorial host'
+  { value: 'energetic storyteller', label: 'Energetic Storyteller' },
+  { value: 'warm friendly Malayalam teacher', label: 'Friendly Teacher' },
+  { value: 'fast hype Instagram reel host', label: 'Hype Reel' },
+  { value: 'warm and conversational', label: 'Conversational' },
+  { value: 'calm documentary narrator', label: 'Documentary' },
+  { value: 'authoritative news anchor', label: 'News Anchor' },
+  { value: 'dramatic and suspenseful', label: 'Dramatic / Thriller' },
+  { value: 'serious cautionary warning', label: 'Serious Warning' },
+  { value: 'cheerful and excited', label: 'Happy / Excited' },
+  { value: 'soft emotional and heartfelt', label: 'Emotional / Sad' },
+  { value: 'bold motivational speaker', label: 'Motivational' },
+  { value: 'deep cinematic movie trailer', label: 'Cinematic Trailer' },
+  { value: 'engaging podcast host', label: 'Podcast Host' },
+  { value: 'crisp tutorial host', label: 'Tutorial Host' },
+  { value: 'witty playful and charismatic', label: 'Witty / Playful' }
 ];
 
 export const SAMPLE_PROMPTS = {

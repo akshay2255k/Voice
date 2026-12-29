@@ -194,6 +194,9 @@ export async function synthesizeChunk(
   const transliterationStatus = response.headers.get('X-Transliteration-Status') || '';
   const keySlot = response.headers.get('X-Key-Slot') || '';
   const keyFailovers = Number(response.headers.get('X-Key-Failovers') || 0);
+  const appliedStyle = response.headers.get('X-Applied-Style') || '';
+  const styleMode = response.headers.get('X-Style-Mode') || '';
+  const styleNotice = response.headers.get('X-Style-Notice') || '';
   const spokenText = decodeBase64Utf8(spokenTextB64) || text;
   const blob = await response.blob();
 
@@ -203,6 +206,9 @@ export async function synthesizeChunk(
     activeModel,
     transliterationStatus,
     keySlot,
-    keyFailovers
+    keyFailovers,
+    appliedStyle,
+    styleMode,
+    styleNotice
   };
 }

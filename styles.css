@@ -737,6 +737,27 @@ body {
   gap: 5px;
 }
 
+.preset-grid {
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.preset-grid::-webkit-scrollbar {
+  width: 5px;
+}
+.preset-grid::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+
+.chip.active {
+  background: var(--white);
+  color: var(--white-text);
+  border-color: var(--white);
+  font-weight: 600;
+}
+
 .slider-header {
   display: flex;
   align-items: center;

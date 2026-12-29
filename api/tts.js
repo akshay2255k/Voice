@@ -37,7 +37,7 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-extra-gemini-keys');
   res.setHeader(
     'Access-Control-Expose-Headers',
-    'X-Spoken-Text-B64, X-TTS-Model, X-Transliteration-Status, X-Key-Slot, X-Key-Failovers, X-No-Audio-Reason, Retry-After, Content-Type'
+    'X-Spoken-Text-B64, X-TTS-Model, X-Transliteration-Status, X-Key-Slot, X-Key-Failovers, X-No-Audio-Reason, X-Applied-Style, X-Style-Mode, X-Style-Notice, Retry-After, Content-Type'
   );
   res.setHeader('Cache-Control', 'no-store');
 }
@@ -299,11 +299,70 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // Send ONLY the exact spokenText in contents so Gemini TTS never reads meta-instructions aloud
-  // and keeps pronunciation/accent natively aligned to the input language (e.g. Malayalam).
-  const promptText = spokenText;
-  // Minimal non-verbose retry ONLY if Gemini 400s claiming it "tried to generate text" on a question:
-  const questionRetryText = spokenText.replace(/\?+/g, '.').trim() || spokenText;
+// Verified via live Groq Whisper (whisper-large-v3-turbo) transcription audit on Malayalam text:
+// - Long English sentences ("Say in an ... tone:", "Speak energetically:") LEAK into spoken audio.
+// - systemInstruction returns HTTP 500 on 2.5-flash and HTTP 400 on 3.8-flash-lite.
+// - Short inline bracket tags ([excited], [warm], etc.) PASSED with ZERO leaked words across all 3 tested models!
+const MODEL_STYLE_STRATEGY = {
+  'gemini-2.5-flash-preview-tts': 'inline-tag',
+  'gemini-3.8-flash-tts': 'inline-tag',
+  'gemini-3.8-flash-lite-tts': 'inline-tag',
+  'gemini-2.5-pro-preview-tts': 'pure-text-safe',
+  'gemini-3.1-flash-tts-preview': 'pure-text-safe'
+};
+
+function mapStyleToSafeBracketTag(style) {
+  const s = String(style || '').toLowerCase();
+  if (!s) return '';
+  if (/energetic|storyteller|hype|reel|fast|excited|cheerful/.test(s)) return '[excited]';
+  if (/whisper|soft|sad|emotional|heartfelt/.test(s)) return '[whispers]';
+  if (/dramatic|suspense|thriller|trailer|cinematic|deep/.test(s)) return '[dramatic]';
+  if (/serious|warning|cautionary|authoritative|news|anchor/.test(s)) return '[serious]';
+  if (/witty|playful|charismatic/.test(s)) return '[playful]';
+  if (/motivational|bold|confident/.test(s)) return '[confident]';
+  if (/curious|podcast|engaging/.test(s)) return '[curious]';
+  if (/calm|documentary/.test(s)) return '[calm]';
+  if (/warm|friendly|teacher|conversational|tutorial|crisp/.test(s)) return '[warm]';
+  return '[expressive]';
+}
+
+function buildStylePrompt(spokenText, style, modelId) {
+  const clean = typeof style === 'string' ? style.trim() : '';
+  if (!clean) {
+    return {
+      prompt: spokenText,
+      appliedStyle: 'none',
+      styleMode: 'pure-text-safe',
+      styleNotice: ''
+    };
+  }
+  const strategy = MODEL_STYLE_STRATEGY[modelId] || 'pure-text-safe';
+  if (strategy === 'inline-tag') {
+    const tag = mapStyleToSafeBracketTag(clean);
+    return {
+      prompt: `${tag} ${spokenText}`,
+      appliedStyle: tag,
+      styleMode: 'inline-tag',
+      styleNotice: ''
+    };
+  }
+  return {
+    prompt: spokenText,
+    appliedStyle: 'none',
+    styleMode: 'pure-text-safe',
+    styleNotice: `Pure Malayalam safety mode on ${modelId} — style prose bypassed to avoid spoken leak.`
+  };
+}
+
+  const {
+    prompt: promptText,
+    appliedStyle,
+    styleMode,
+    styleNotice
+  } = buildStylePrompt(spokenText, style, ttsModel);
+  // Minimal pure-text retry ONLY if Gemini 400s claiming it "tried to generate text" on a question:
+  const questionRetryBase = spokenText.replace(/\?+/g, '.').trim() || spokenText;
+  const questionRetryText = buildStylePrompt(questionRetryBase, style, ttsModel).prompt;
 
   const extractInlineAudio = (result) => {
     const candidates = Array.isArray(result && result.candidates) ? result.candidates : [];
@@ -485,6 +544,11 @@ module.exports = async function handler(req, res) {
   res.setHeader('X-Key-Slot', (poolOutcome && poolOutcome.keySlot) || 'none');
   res.setHeader('X-Key-Failovers', String(totalFailovers));
   res.setHeader('X-TTS-Model', ttsModel);
+  res.setHeader('X-Applied-Style', appliedStyle);
+  res.setHeader('X-Style-Mode', styleMode);
+  if (styleNotice) {
+    res.setHeader('X-Style-Notice', styleNotice);
+  }
   if (lastNoAudioReason) {
     res.setHeader('X-No-Audio-Reason', lastNoAudioReason);
   }

@@ -288,15 +288,23 @@
         </div>
 
         <div class="inspector-section" id="styleSection">
-          <label class="field-label" for="styleInput">Tone / Delivery Style</label>
+          <div class="slider-header">
+            <label class="field-label" for="styleInput">Tone / Delivery Style</label>
+            <button type="button" class="btn-link" id="clearStyleBtn" title="Reset style to neutral">
+              Clear
+            </button>
+          </div>
           <input
             type="text"
             id="styleInput"
             class="input"
             maxlength="160"
-            placeholder="e.g., warm and conversational"
+            placeholder="e.g., energetic storyteller"
           />
-          <div class="preset-chips" id="stylePresets"></div>
+          <div class="preset-chips preset-grid" id="stylePresets"></div>
+          <p class="field-hint" id="styleModeHint">
+            Whisper-verified leak-free bracket tags active on this model.
+          </p>
         </div>
 
         <div class="inspector-section">

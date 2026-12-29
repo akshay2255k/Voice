@@ -4,6 +4,31 @@
  */
 export const DEFAULT_LOCAL_ENDPOINT = 'http://localhost:8010';
 
+export function mapStyleToEdgeProsody(style = '', baseRate = 1) {
+  const s = String(style || '').toLowerCase();
+  const ratePct = Math.round(((Number(baseRate) || 1) - 1) * 100);
+  let r = 0;
+  let p = 0;
+  if (/hype|reel|fast/.test(s)) { r = 16; p = 5; }
+  else if (/energetic|storyteller|excited|cheerful/.test(s)) { r = 9; p = 4; }
+  else if (/motivational|bold/.test(s)) { r = 6; p = 3; }
+  else if (/playful|witty|charismatic/.test(s)) { r = 5; p = 4; }
+  else if (/podcast|conversational|friendly|teacher/.test(s)) { r = 0; p = 2; }
+  else if (/tutorial|crisp|news|anchor/.test(s)) { r = 3; p = 0; }
+  else if (/trailer|cinematic|deep/.test(s)) { r = -10; p = -8; }
+  else if (/dramatic|suspense|thriller/.test(s)) { r = -8; p = -5; }
+  else if (/serious|warning|cautionary/.test(s)) { r = -5; p = -4; }
+  else if (/emotional|sad|soft|whisper|heartfelt/.test(s)) { r = -9; p = -4; }
+  else if (/calm|documentary/.test(s)) { r = -4; p = -2; }
+
+  const totalRate = Math.max(-45, Math.min(60, ratePct + r));
+  const totalPitch = Math.max(-30, Math.min(30, p));
+  return {
+    rate: `${totalRate >= 0 ? '+' : ''}${totalRate}%`,
+    pitch: `${totalPitch >= 0 ? '+' : ''}${totalPitch}Hz`
+  };
+}
+
 export function mapEmotionToEdgeProsody(emotion = 'calm', baseRate = 1) {
   const ratePct = Math.round(((Number(baseRate) || 1) - 1) * 100);
   const map = {
