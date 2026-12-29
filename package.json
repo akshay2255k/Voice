@@ -1,0 +1,11 @@
+{
+  "name": "voxflow-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VoxFlow Studio — ElevenLabs-inspired All-in-One TTS Studio for Vercel",
+  "type": "commonjs",
+  "scripts": {
+    "local": "node scripts/dev-server.js",
+    "check": "node --check api/tts.js && node --check api/health.js"
+  }
+}

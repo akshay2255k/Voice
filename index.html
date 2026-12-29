@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoxFlow Studio — All-in-One TTS Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <div class="app-shell" id="appShell">
+    <!-- Top Bar -->
+    <header class="topbar glass">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div>
+          <h1 class="brand-title">VoxFlow Studio</h1>
+          <p class="brand-sub">All-in-One Text-to-Speech · EN &amp; മലയാളം</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button
+          type="button"
+          class="status-pill"
+          id="healthPill"
+          title="Click to re-check /api/health"
+        >
+          <span class="dot dot-zinc" id="healthDot"></span>
+          <span id="healthText">Checking API…</span>
+        </button>
+
+        <button type="button" class="btn btn-ghost btn-sm" id="openKeyPoolBtn">
+          Key Pool (<span id="keyPoolCount">0</span>)
+        </button>
+
+        <button type="button" class="btn btn-ghost btn-sm" id="openArchBtn">
+          Engine &amp; Architecture
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          id="focusModeBtn"
+          aria-pressed="false"
+          title="Toggle distraction-free editor focus"
+        >
+          Focus
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Studio Layout -->
+    <main class="studio-grid">
+      <!-- Left / Center Workspace -->
+      <section class="workspace glass">
+        <!-- Model Selector Header -->
+        <div class="model-toolbar">
+          <div class="filter-pills" id="filterPills" role="tablist" aria-label="Filter models">
+            <button type="button" class="pill active" data-filter="all">All</button>
+            <button type="button" class="pill" data-filter="ready">Ready Now</button>
+            <button type="button" class="pill" data-filter="malayalam">Malayalam</button>
+            <button type="button" class="pill" data-filter="zero-install">Zero-Install</button>
+            <button type="button" class="pill" data-filter="cloning">Voice Cloning</button>
+            <button type="button" class="pill" data-filter="phase2">Laptop (Phase 2)</button>
+          </div>
+
+          <div class="sort-controls">
+            <label class="sr-only" for="sortSelect">Sort models</label>
+            <select id="sortSelect" class="select select-sm" title="Sort models">
+              <option value="quality">Best Quality First</option>
+              <option value="malayalam">Malayalam Best First</option>
+              <option value="speed">Fastest / Instant</option>
+              <option value="cloning">Voice Cloning First</option>
+            </select>
+
+            <label class="sr-only" for="quickModelSelect">Quick model select</label>
+            <select id="quickModelSelect" class="select select-sm" title="Quick select model"></select>
+          </div>
+        </div>
+
+        <!-- Model Strip -->
+        <div class="model-strip" id="modelStrip" aria-label="Model catalog"></div>
+
+        <!-- Error / Fallback Banner -->
+        <div class="alert-banner hidden" id="alertBanner" role="alert">
+          <div class="alert-content">
+            <strong id="alertTitle">Generation issue</strong>
+            <p id="alertMessage"></p>
+          </div>
+          <div class="alert-actions">
+            <button type="button" class="btn btn-white btn-sm hidden" id="resumeNowBtn">
+              Resume Now
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm hidden" id="useEdgeInsteadBtn">
+              Use edge-tts Local Instead
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm hidden" id="pauseDownloadBtn">
+              Pause &amp; Download Saved Audio
+            </button>
+            <button type="button" class="btn btn-white btn-sm" id="fallbackSpeechBtn">
+              Switch to Browser Native Speech
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="dismissAlertBtn">
+              Dismiss
+            </button>
+          </div>
+        </div>
+
+        <!-- Recover Last Session Banner (IndexedDB) -->
+        <div class="recover-banner hidden" id="recoverBanner">
+          <div class="alert-content">
+            <strong>Unfinished Auto-Pilot session found</strong>
+            <p id="recoverText">Saved progress is available in your browser.</p>
+          </div>
+          <div class="alert-actions">
+            <button type="button" class="btn btn-white btn-sm" id="recoverSessionBtn">
+              Recover Last Session
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="discardSessionBtn">
+              Discard
+            </button>
+          </div>
+        </div>
+
+        <!-- Script Editor -->
+        <div class="editor-card">
+          <div class="editor-header">
+            <div class="sample-chips">
+              <span class="chip-label">Samples:</span>
+              <button type="button" class="chip" data-sample="malayalam">മലയാളം</button>
+              <button type="button" class="chip" data-sample="manglish">Manglish</button>
+              <button type="button" class="chip" data-sample="english">English</button>
+            </div>
+            <button type="button" class="btn-link" id="clearTextBtn">Clear</button>
+          </div>
+
+          <textarea
+            id="scriptInput"
+            class="script-textarea"
+            placeholder="Type or paste your script in Malayalam, Manglish, or English… (Ctrl+Enter to generate)"
+            spellcheck="false"
+          ></textarea>
+
+          <!-- Collapsible Converted Malayalam Script chip -->
+          <details class="converted-box hidden" id="convertedBox">
+            <summary>Converted Malayalam Script</summary>
+            <p id="convertedText"></p>
+          </details>
+
+          <!-- AI Script & Emotion Director Scenes Panel -->
+          <div class="director-panel hidden" id="directorPanel">
+            <div class="director-header">
+              <div class="director-title">
+                <strong>AI Director Plan</strong>
+                <span class="badge badge-ready" id="directorMeta">0 scenes</span>
+                <span class="badge badge-phase2" id="voiceLockBadge">Voice locked: —</span>
+              </div>
+              <div class="alert-actions">
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="resetAudioCacheBtn" title="Clear all cached audio blobs while keeping your scene text plan">
+                  Reset Cached Audio
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="retryFailedBtn">
+                  Retry Failed Scenes Only
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="joinCompletedBtn">
+                  Join Completed Audio
+                </button>
+                <button type="button" class="btn-link" id="reanalyzeBtn">Clear Plan &amp; Re-Analyze</button>
+                <button type="button" class="btn-link" id="clearDirectorBtn">Clear plan</button>
+              </div>
+            </div>
+            <p class="field-hint hidden" id="singleKeyNote">
+              Note: Only 1 API key is configured for a long script (&gt;6 scenes). Sequential free-tier calls may briefly pause on HTTP 429 — adding extra keys in Key Pool Manager or slower pacing will help.
+            </p>
+            <div class="director-list" id="directorList"></div>
+          </div>
+
+          <div class="editor-footer">
+            <div class="editor-meta">
+              <span id="charCount">0 chars</span>
+              <span class="meta-sep">·</span>
+              <span id="chunkEstimate">0 chunks</span>
+              <span class="meta-sep">·</span>
+              <span class="shortcut-hint">Ctrl+Enter to generate</span>
+            </div>
+
+            <div class="generate-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="analyzeBtn" title="Analyze script and assign emotions, tone cues, and pauses per chunk">
+                AI Director
+              </button>
+              <button type="button" class="btn btn-ghost hidden" id="cancelGenBtn">
+                Cancel
+              </button>
+              <button type="button" class="btn btn-ghost" id="generateBtn">
+                <span class="spinner hidden" id="genSpinner" aria-hidden="true"></span>
+                <span id="generateBtnLabel">Generate Speech</span>
+              </button>
+              <button type="button" class="btn btn-white" id="autoPilotBtn" title="Clean text, direct scenes, auto-resume through 429 cooldowns, and stitch one smooth .wav">
+                <span class="spinner hidden" id="autoPilotSpinner" aria-hidden="true"></span>
+                <span id="autoPilotBtnLabel">Auto-Pilot (Full Script → Audio)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Controls Inspector -->
+      <aside class="inspector glass" aria-label="Voice controls">
+        <div class="inspector-section">
+          <h2 class="section-title">Language</h2>
+          <div class="segmented" role="group" aria-label="Language selection">
+            <button type="button" class="seg-btn active" data-lang="ml" id="langMlBtn">
+              മലയാളം
+            </button>
+            <button type="button" class="seg-btn" data-lang="en" id="langEnBtn">
+              English
+            </button>
+          </div>
+
+          <label class="toggle-row" id="transliterateRow">
+            <span>
+              <strong>Auto-convert Manglish → മലയാളം</strong>
+              <small>Translates Latin-script Malayalam before synthesis</small>
+            </span>
+            <input type="checkbox" id="autoTransliterateToggle" checked />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <div class="inspector-section" id="geminiModelSection">
+          <label class="field-label" for="geminiModelSelect">Gemini TTS Model</label>
+          <select id="geminiModelSelect" class="select"></select>
+
+          <label class="field-label" for="directorBrainSelect" style="margin-top:6px;">AI Director Brain</label>
+          <select id="directorBrainSelect" class="select">
+            <option value="auto">Auto (Groq First → Gemini)</option>
+            <option value="groq">Groq Only (Save Gemini Quota)</option>
+            <option value="gemini">Gemini Only</option>
+          </select>
+
+          <label class="toggle-row" id="edgeFallbackRow">
+            <span>
+              <strong>Allow fallback to edge-tts Local on 429</strong>
+              <small>OFF by default to prevent mixing voices mid-script</small>
+            </span>
+            <input type="checkbox" id="edgeFallbackToggle" />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <div class="inspector-section hidden" id="kokoroSection">
+          <h2 class="section-title">Kokoro-82M Browser Direct</h2>
+          <p class="field-hint" id="kokoroStatusText">
+            Lazy-loaded on first click (~80 MB ONNX cached in browser). English-focused.
+          </p>
+          <div class="progress-track hidden" id="kokoroProgressWrap">
+            <div class="progress-fill" id="kokoroProgressBar" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="inspector-section">
+          <div class="slider-header">
+            <label class="field-label" for="voiceSelect">Voice</label>
+            <button type="button" class="btn-link" id="previewVoiceBtn" title="Play a short cached preview of this voice">
+              ▶ Preview
+            </button>
+          </div>
+          <select id="voiceSelect" class="select"></select>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Clean Markdown &amp; emojis for speech</strong>
+              <small>Strips **bold**, emojis, and normalizes H₂S → H2S</small>
+            </span>
+            <input type="checkbox" id="sanitizeToggle" checked />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <div class="inspector-section" id="styleSection">
+          <label class="field-label" for="styleInput">Tone / Delivery Style</label>
+          <input
+            type="text"
+            id="styleInput"
+            class="input"
+            maxlength="160"
+            placeholder="e.g., warm and conversational"
+          />
+          <div class="preset-chips" id="stylePresets"></div>
+        </div>
+
+        <div class="inspector-section">
+          <div class="slider-header">
+            <label class="field-label" for="speedSlider">Speed</label>
+            <span class="slider-val" id="speedValue">1.00x</span>
+          </div>
+          <input type="range" id="speedSlider" min="0.5" max="1.75" step="0.05" value="1" />
+
+          <div class="slider-header slider-gap" id="pitchRow">
+            <label class="field-label" for="pitchSlider">Pitch</label>
+            <span class="slider-val" id="pitchValue">1.00</span>
+          </div>
+          <input type="range" id="pitchSlider" min="0.5" max="1.5" step="0.05" value="1" />
+        </div>
+
+        <!-- Optional Bridge / Phase 2 Box -->
+        <div class="inspector-section hidden" id="bridgeSection">
+          <h2 class="section-title" id="bridgeSectionTitle">Bridge Settings</h2>
+          <p class="field-hint" id="bridgeSectionHint">
+            Paste an active Hugging Face Space / Gradio URL for this model.
+          </p>
+          <label class="field-label" for="bridgeEndpointInput">Endpoint URL</label>
+          <input
+            type="url"
+            id="bridgeEndpointInput"
+            class="input"
+            placeholder="https://your-space.hf.space"
+          />
+
+          <div class="cloning-slot hidden" id="cloningSlot">
+            <label class="field-label" for="refAudioInput">Reference Audio (Voice Cloning)</label>
+            <input type="file" id="refAudioInput" class="file-input" accept="audio/*" />
+            <p class="field-hint" id="refAudioName">No reference clip selected.</p>
+            <label class="field-label" for="refTextInput" style="margin-top:4px;">Reference Transcript (optional / IndicF5)</label>
+            <input type="text" id="refTextInput" class="input" placeholder="Exact text spoken in the reference clip" />
+          </div>
+        </div>
+
+        <div class="inspector-section hidden" id="laptopSection">
+          <h2 class="section-title">Phase 2 · Laptop Direct</h2>
+          <p class="field-hint">
+            Reserved for a local FastAPI backend using single-model auto load/unload.
+          </p>
+          <label class="field-label" for="localEndpointInput">Local Server URL</label>
+          <input
+            type="url"
+            id="localEndpointInput"
+            class="input"
+            value="http://localhost:8010"
+          />
+          <button type="button" class="btn btn-ghost btn-sm full-width" id="checkLocalBtn">
+            Ping Local Server
+          </button>
+          <p class="field-hint" id="localStatusText">Not connected (Phase 2).</p>
+        </div>
+
+        <div class="inspector-footer">
+          <div class="active-model-summary" id="activeModelSummary"></div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Docked Audio Player & Session History -->
+    <footer class="player-dock glass">
+      <div class="player-row">
+        <div class="transport">
+          <button
+            type="button"
+            class="btn-circle"
+            id="playPauseBtn"
+            aria-label="Play or pause"
+            disabled
+          >
+            ▶
+          </button>
+          <div class="time-readout">
+            <span id="currentTime">0:00</span> / <span id="totalDuration">0:00</span>
+          </div>
+        </div>
+
+        <div class="waveform-wrap">
+          <canvas id="waveformCanvas" aria-label="Audio waveform visualizer"></canvas>
+          <input
+            type="range"
+            id="seekBar"
+            class="seek-bar"
+            min="0"
+            max="100"
+            step="0.1"
+            value="0"
+            aria-label="Seek audio"
+            disabled
+          />
+        </div>
+
+        <div class="player-tools">
+          <select id="playbackRateSelect" class="select select-sm" title="Playback speed">
+            <option value="0.75">0.75x</option>
+            <option value="1" selected>1x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+          </select>
+
+          <input
+            type="range"
+            id="volumeSlider"
+            class="volume-slider"
+            min="0"
+            max="1"
+            step="0.05"
+            value="1"
+            title="Volume"
+            aria-label="Volume"
+          />
+
+          <button type="button" class="btn btn-white btn-sm" id="downloadBtn" disabled>
+            Download .wav
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            id="toggleHistoryBtn"
+            aria-expanded="false"
+          >
+            History (<span id="historyCount">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div class="history-drawer hidden" id="historyDrawer">
+        <div class="history-header">
+          <span>Session History (metadata persisted locally)</span>
+          <button type="button" class="btn-link" id="clearHistoryBtn">Clear history</button>
+        </div>
+        <div class="history-list" id="historyList">
+          <p class="empty-history">No generations yet.</p>
+        </div>
+      </div>
+
+      <audio id="audioEl" preload="metadata"></audio>
+    </footer>
+  </div>
+
+  <!-- Key Pool Manager Modal -->
+  <div class="modal-backdrop hidden" id="keyPoolModal" role="dialog" aria-modal="true" aria-labelledby="keyPoolModalTitle">
+    <div class="modal glass">
+      <div class="modal-header">
+        <div>
+          <h2 id="keyPoolModalTitle">Multi-Key Pool Manager</h2>
+          <p class="modal-sub">Automatic round-robin rotation &amp; failover on HTTP 429 / 503</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeKeyPoolBtn">Close</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="diag-card">
+          <div class="diag-header">
+            <h3>Connected Providers Overview</h3>
+          </div>
+          <div class="provider-strip" id="providerOverviewStrip">
+            <span class="badge badge-phase2">Checking providers…</span>
+          </div>
+        </div>
+
+        <div class="diag-card">
+          <div class="diag-header">
+            <h3>Active Key Pool (masked as …last4)</h3>
+            <div class="alert-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="testAllKeysBtn">Test All</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="resetCooldownsBtn">Reset Cooldowns</button>
+            </div>
+          </div>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Auto-switch on quota/429</strong>
+              <small>Automatically rotates to the next ready key when rate-limited</small>
+            </span>
+            <input type="checkbox" id="autoFailoverToggle" checked />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+
+          <div class="keypool-list" id="keyPoolList">
+            <p class="empty-history">Loading key pool…</p>
+          </div>
+        </div>
+
+        <div class="diag-card">
+          <div class="diag-header">
+            <h3>Add Extra Local Keys (Browser Only)</h3>
+            <span class="badge badge-bridge">Stored on this device only</span>
+          </div>
+          <p class="field-hint">
+            Extra keys are saved only in your browser's <code>localStorage</code> and sent per request via header—never written to server disk or logs. Keep them private rather than using them on public multi-user sites.
+          </p>
+          <div class="add-key-row">
+            <input
+              type="password"
+              id="extraKeyInput"
+              class="input"
+              placeholder="Paste extra Gemini API key (never shown after adding)"
+              autocomplete="off"
+            />
+            <button type="button" class="btn btn-white btn-sm" id="addExtraKeyBtn">Add Key</button>
+          </div>
+          <div class="extra-keys-list" id="extraKeysList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Architecture & Status Modal -->
+  <div class="modal-backdrop hidden" id="archModal" role="dialog" aria-modal="true" aria-labelledby="archModalTitle">
+    <div class="modal glass">
+      <div class="modal-header">
+        <div>
+          <h2 id="archModalTitle">Engine &amp; Architecture Status</h2>
+          <p class="modal-sub">Live serverless diagnostics &amp; deployment roadmap</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeArchBtn">Close</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="diag-card">
+          <div class="diag-header">
+            <h3>Live <code>/api/health</code> Diagnostics</h3>
+            <button type="button" class="btn btn-white btn-sm" id="recheckHealthBtn">
+              Re-test API
+            </button>
+          </div>
+          <div class="diag-grid" id="diagGrid">
+            <div><span class="diag-label">Status</span><span id="diagStatus">—</span></div>
+            <div><span class="diag-label">Configured</span><span id="diagConfigured">—</span></div>
+            <div><span class="diag-label">Key Format</span><span id="diagKeyFormat">—</span></div>
+            <div><span class="diag-label">HTTP Code</span><span id="diagCode">—</span></div>
+            <div><span class="diag-label">Active TTS Model</span><span id="diagActiveModel">—</span></div>
+          </div>
+          <p class="diag-message" id="diagMessage">Running check…</p>
+          <div class="diag-models">
+            <span class="diag-label">Available TTS Models</span>
+            <div class="tag-row" id="diagModelsList">—</div>
+          </div>
+        </div>
+
+        <div class="phase-grid">
+          <div class="phase-card">
+            <span class="badge badge-ready">Phase 1 · Active</span>
+            <h3>Cloud Proxy + Browser + Bridge</h3>
+            <ul>
+              <li><strong>Gemini TTS Proxy:</strong> Zero-key UX via <code>/api/tts</code> (<code>AIza...</code> key in Vercel env vars).</li>
+              <li><strong>Manglish → Malayalam:</strong> Auto transliteration with graceful fallback.</li>
+              <li><strong>Browser Direct:</strong> Lazy Kokoro-82M slot &amp; instant Web Speech API fallback.</li>
+              <li><strong>Online Bridge:</strong> Configurable HF Spaces / Gradio URLs for IndicF5, F5-TTS, Chatterbox.</li>
+            </ul>
+          </div>
+          <div class="phase-card">
+            <span class="badge badge-phase2">Phase 2 · Planned</span>
+            <h3>Laptop Direct (<code>localhost:8000</code>)</h3>
+            <ul>
+              <li>Local FastAPI server serving open-source GPU/CPU models offline.</li>
+              <li><strong>Single-model auto load/unload:</strong> Swaps VRAM cleanly on request.</li>
+              <li>Ready slots: Kokoro-82M, Chatterbox, F5-TTS, XTTS-v2, IndicF5, Indic Parler-TTS, edge-tts, Piper.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

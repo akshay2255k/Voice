@@ -1,0 +1,12 @@
+.env
+.env.local
+.env.*.local
+.vercel
+node_modules
+_old_backup
+local_backend
+scripts
+start-edge-backend.bat
+*.log
+*.wav
+*.mp3

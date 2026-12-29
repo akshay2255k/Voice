@@ -1,0 +1,16 @@
+.env
+.env.local
+.env.*.local
+.vercel
+node_modules
+*.log
+_old_backup/
+local_backend/.venv/
+local_backend/__pycache__/
+__pycache__/
+*.pyc
+*.wav
+*.mp3
+npm-debug.log*
+.DS_Store
+Thumbs.db
