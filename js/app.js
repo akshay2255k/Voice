@@ -470,6 +470,11 @@ function updateCounts() {
   updateEstimatorAndLock();
 }
 
+function getActiveElevenLabsVoiceId() {
+  const custom = (state.elCustomVoiceId || '').trim();
+  return custom || state.elVoiceId || '';
+}
+
 function getElevenLabsModelCostFactor(modelId) {
   const found = (state.elInfo.models || []).find((m) => m.modelId === modelId);
   if (found && Number.isFinite(Number(found.costFactor))) return Number(found.costFactor);
@@ -693,6 +698,10 @@ function selectModel(modelId) {
 function renderVoiceOptions() {
   const model = getSelectedModel();
   el.voiceSelect.innerHTML = '';
+  const voiceLabelEl = document.querySelector('label[for="voiceSelect"]');
+  if (voiceLabelEl && model.id !== 'elevenlabs-tts') {
+    voiceLabelEl.textContent = 'Voice';
+  }
 
   if (model.engineType === 'browser-native') {
     const voices = browserSpeech.getVoices();
@@ -713,28 +722,6 @@ function renderVoiceOptions() {
     return;
   }
 
-  if (model.id === 'elevenlabs-tts') {
-    if (state.elInfo.ok) {
-      return { text: 'ElevenLabs Ready', cls: 'badge-ready' };
-    }
-    if (state.elInfo.configured) {
-      return { text: 'Add Credits', cls: 'badge-offline' };
-    }
-    return { text: 'Add Key', cls: 'badge-phase2' };
-  }
-  if (model.id === 'groq-tts') {
-    const g = state.providers && state.providers.groq;
-    if (g && g.configured && Array.isArray(g.availableTtsModels) && g.availableTtsModels.length > 0) {
-      return { text: 'Groq Ready', cls: 'badge-ready' };
-    }
-    if (g && g.configured) return { text: 'Groq (No TTS)', cls: 'badge-bridge' };
-    return { text: 'No Groq Key', cls: 'badge-phase2' };
-  }
-  if (model.engineType === 'online-bridge') {
-    const hf = state.providers && state.providers.hf;
-    if (hf && hf.ready) return { text: 'HF Ready', cls: 'badge-ready' };
-    return { text: model.badge, cls: 'badge-bridge' };
-  }
   if (model.id === 'edge-tts-local') {
     const voices = state.edgeVoices || [];
     if (voices.length === 0) {
@@ -760,6 +747,10 @@ function renderVoiceOptions() {
 
   if (model.id === 'elevenlabs-tts') {
     const allVoices = Array.isArray(state.elInfo.voices) ? state.elInfo.voices : [];
+    const voiceLabelEl = document.querySelector('label[for="voiceSelect"]');
+    if (voiceLabelEl) {
+      voiceLabelEl.textContent = allVoices.length > 0 ? `Voice (${allVoices.length})` : 'Voice';
+    }
     const q = String(state.elVoiceSearch || '').trim().toLowerCase();
     // NEVER filter out ElevenLabs voices by Malayalam — multilingual voices speak Malayalam natively!
     const voices = q
@@ -1538,11 +1529,6 @@ async function handleGenerate() {
     });
     return;
   }
-
-function getActiveElevenLabsVoiceId() {
-  const custom = (state.elCustomVoiceId || '').trim();
-  return custom || state.elVoiceId || '';
-}
 
   // ElevenLabs Cloud Proxy (/api/elevenlabs)
   if (model.engineType === 'elevenlabs-proxy') {

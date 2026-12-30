@@ -1281,6 +1281,11 @@ input[type='range'] {
   color-scheme: dark;
 }
 
+select option {
+  background-color: #141418;
+  color: #f4f4f5;
+}
+
 .estimator-bar {
   display: flex;
   align-items: center;
