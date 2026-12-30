@@ -65,7 +65,13 @@ def _load_hf_token_in_memory() -> str:
     return ""
 
 
+LOCAL_CACHE_BASE = Path.home() / ".cache" / "voxflow-models"
+LOCAL_MAIN_DIR = LOCAL_CACHE_BASE / "indic-parler-tts"
+
+
 def _is_parler_cached_locally() -> bool:
+    if (LOCAL_MAIN_DIR / "config.json").exists() and (LOCAL_MAIN_DIR / "model.safetensors").exists():
+        return True
     hub_dir = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface")) / "hub" / "models--ai4bharat--indic-parler-tts" / "snapshots"
     if not hub_dir.exists():
         return False
@@ -187,20 +193,31 @@ class ParlerManager:
                 load_kwargs["token"] = hf_token
                 tok_kwargs["token"] = hf_token
 
-            # 1. Offline-first load from local Hugging Face cache (works with Wi-Fi off)
-            try:
+            # 1. Offline-first load from local voxflow-models dir or Hugging Face cache (works with Wi-Fi off)
+            if (LOCAL_MAIN_DIR / "config.json").exists() and (LOCAL_MAIN_DIR / "model.safetensors").exists():
+                main_src = str(LOCAL_MAIN_DIR)
                 model = ParlerTTSForConditionalGeneration.from_pretrained(
-                    MODEL_ID, local_files_only=True, torch_dtype=torch_dtype
+                    main_src, local_files_only=True, torch_dtype=torch_dtype
                 ).to(self.device)
-                tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
+                tokenizer = AutoTokenizer.from_pretrained(main_src, local_files_only=True)
                 desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
-                description_tokenizer = AutoTokenizer.from_pretrained(desc_name, local_files_only=True)
-            except Exception:
-                # 2. Fall back to online download using HF_TOKEN
-                model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID, **load_kwargs).to(self.device)
-                tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, **tok_kwargs)
-                desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
-                description_tokenizer = AutoTokenizer.from_pretrained(desc_name, **tok_kwargs)
+                local_enc_dir = LOCAL_CACHE_BASE / desc_name.replace("/", "--")
+                desc_src = str(local_enc_dir) if (local_enc_dir / "tokenizer_config.json").exists() else desc_name
+                description_tokenizer = AutoTokenizer.from_pretrained(desc_src, local_files_only=True)
+            else:
+                try:
+                    model = ParlerTTSForConditionalGeneration.from_pretrained(
+                        MODEL_ID, local_files_only=True, torch_dtype=torch_dtype
+                    ).to(self.device)
+                    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
+                    desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
+                    description_tokenizer = AutoTokenizer.from_pretrained(desc_name, local_files_only=True)
+                except OSError:
+                    # 2. Fall back to online download using HF_TOKEN only if not cached
+                    model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID, **load_kwargs).to(self.device)
+                    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, **tok_kwargs)
+                    desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
+                    description_tokenizer = AutoTokenizer.from_pretrained(desc_name, **tok_kwargs)
 
             model.eval()
 
