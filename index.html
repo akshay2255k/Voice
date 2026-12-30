@@ -11,7 +11,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="./styles.css?v=20261230c" />
+  <link rel="stylesheet" href="./styles.css?v=20261230d" />
 </head>
 <body>
   <div class="bg-glow" aria-hidden="true"></div>
@@ -398,25 +398,6 @@
           </label>
         </div>
 
-        <div class="inspector-section hidden" id="indicParlerSection">
-          <h2 class="section-title">Indic Parler-TTS · Local GPU</h2>
-          <div class="parler-gpu-strip">
-            <span class="field-hint" id="parlerGpuStatus">GPU: Checking local backend…</span>
-            <button type="button" class="btn btn-ghost btn-xs" id="unloadGpuBtn" title="Free GPU VRAM immediately">
-              Unload GPU
-            </button>
-          </div>
-          <label class="field-label" for="parlerDescriptionInput">Voice Style / Description</label>
-          <textarea
-            id="parlerDescriptionInput"
-            class="input"
-            rows="2"
-            maxlength="240"
-            placeholder="e.g., Anjali's voice is clear and expressive, moderate pace in a quiet studio."
-          ></textarea>
-          <div class="preset-chips preset-grid" id="parlerPresets"></div>
-        </div>
-
         <div class="inspector-section hidden" id="kokoroSection">
           <h2 class="section-title">Kokoro-82M Browser Direct</h2>
           <p class="field-hint" id="kokoroStatusText">
@@ -508,7 +489,7 @@
         <div class="inspector-section hidden" id="laptopSection">
           <h2 class="section-title">Laptop Direct (localhost:8010)</h2>
           <p class="field-hint">
-            Unified local FastAPI backend powering edge-tts Local (0 VRAM) and Indic Parler-TTS Local (CUDA GPU).
+            Lightweight local FastAPI backend powering edge-tts Local (Malayalam &amp; English neural voices).
           </p>
           <label class="field-label" for="localEndpointInput">Local Server URL</label>
           <input
@@ -744,6 +725,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261230c"></script>
+  <script type="module" src="./js/app.js?v=20261230d"></script>
 </body>
 </html>
