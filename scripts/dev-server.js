@@ -278,6 +278,10 @@ function createServer() {
       await handleApiRoute('hf', req, res, parsedUrl);
       return;
     }
+    if (pathname === '/api/elevenlabs') {
+      await handleApiRoute('elevenlabs', req, res, parsedUrl);
+      return;
+    }
 
     handleStatic(req, res, pathname);
   });

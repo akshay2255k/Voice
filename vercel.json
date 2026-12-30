@@ -12,6 +12,9 @@
     "api/hf.js": {
       "maxDuration": 60
     },
+    "api/elevenlabs.js": {
+      "maxDuration": 60
+    },
     "api/health.js": {
       "maxDuration": 15
     }

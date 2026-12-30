@@ -38,6 +38,29 @@ export const SAMPLE_PROMPTS = {
 
 export const MODELS = [
   {
+    id: 'elevenlabs-tts',
+    name: 'ElevenLabs',
+    subtitle: 'Studio Neural TTS',
+    engine: 'Cloud Proxy (/api/elevenlabs)',
+    engineType: 'elevenlabs-proxy',
+    languages: ['ml', 'en'],
+    languagesLabel: 'EN & മലയാളം',
+    badge: 'ElevenLabs Ready',
+    badgeKind: 'ready',
+    status: 'checking',
+    phase: 1,
+    qualityRank: 102,
+    malayalamRank: 98,
+    speedRank: 88,
+    cloningRank: 10,
+    supportsCloning: false,
+    supportsStyle: false,
+    zeroInstall: true,
+    readyNow: true,
+    description:
+      'Industry-leading ElevenLabs studio voices with live credit tracking, 0.5x Turbo/Flash models, and automatic multi-key failover.'
+  },
+  {
     id: 'gemini-tts',
     name: 'Gemini TTS',
     subtitle: 'Background AI',

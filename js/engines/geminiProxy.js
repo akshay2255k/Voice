@@ -12,10 +12,26 @@ function decodeBase64Utf8(b64) {
   }
 }
 
-function buildExtraKeyHeaders(extraKeys = []) {
+function buildExtraKeyHeaders(extraKeys = {}, legacyList = []) {
   const headers = {};
-  if (Array.isArray(extraKeys) && extraKeys.length > 0) {
-    headers['x-extra-gemini-keys'] = JSON.stringify(extraKeys);
+  if (Array.isArray(extraKeys)) {
+    if (extraKeys.length > 0) headers['x-extra-gemini-keys'] = JSON.stringify(extraKeys);
+    return headers;
+  }
+  const map = {
+    gemini: 'x-extra-gemini-keys',
+    elevenlabs: 'x-extra-elevenlabs-keys',
+    groq: 'x-extra-groq-keys',
+    hf: 'x-extra-hf-keys'
+  };
+  for (const [p, h] of Object.entries(map)) {
+    const arr = extraKeys && extraKeys[p];
+    if (Array.isArray(arr) && arr.length > 0) {
+      headers[h] = JSON.stringify(arr);
+    }
+  }
+  if (!headers['x-extra-gemini-keys'] && Array.isArray(legacyList) && legacyList.length > 0) {
+    headers['x-extra-gemini-keys'] = JSON.stringify(legacyList);
   }
   return headers;
 }

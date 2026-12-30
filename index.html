@@ -185,6 +185,23 @@
             <div class="director-list" id="directorList"></div>
           </div>
 
+          <!-- Live Credits & Usage Estimator Bar -->
+          <div class="estimator-bar" id="estimatorBar">
+            <div class="estimator-stats">
+              <span id="estRemaining">Remaining: Checking…</span>
+              <span class="meta-sep">·</span>
+              <span id="estCost">This script: 0 chars</span>
+            </div>
+            <div class="estimator-actions">
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="estAddKeyBtn">
+                + Add Another Key
+              </button>
+              <button type="button" class="btn btn-white btn-sm hidden" id="estSwitchHalfBtn">
+                Switch to 0.5x Model
+              </button>
+            </div>
+          </div>
+
           <div class="editor-footer">
             <div class="editor-meta">
               <span id="charCount">0 chars</span>
@@ -235,6 +252,17 @@
             <input type="checkbox" id="autoTransliterateToggle" checked />
             <span class="switch" aria-hidden="true"></span>
           </label>
+        </div>
+
+        <div class="inspector-section hidden" id="elevenlabsSection">
+          <label class="field-label" for="elModelSelect">ElevenLabs Model</label>
+          <select id="elModelSelect" class="select"></select>
+          <div class="slider-header slider-gap">
+            <label class="field-label" for="elStabilitySlider">Stability</label>
+            <span class="slider-val" id="elStabilityValue">0.50</span>
+          </div>
+          <input type="range" id="elStabilitySlider" min="0" max="1" step="0.05" value="0.5" />
+          <p class="field-hint" id="elCreditsHint">Loading ElevenLabs credits…</p>
         </div>
 
         <div class="inspector-section" id="geminiModelSection">
@@ -480,10 +508,17 @@
             </div>
           </div>
 
+          <div class="filter-pills" id="keyPoolProviderTabs" role="tablist" aria-label="Select provider key pool">
+            <button type="button" class="pill active" data-kp-provider="gemini">Gemini TTS</button>
+            <button type="button" class="pill" data-kp-provider="elevenlabs">ElevenLabs</button>
+            <button type="button" class="pill" data-kp-provider="groq">Groq</button>
+            <button type="button" class="pill" data-kp-provider="hf">Hugging Face</button>
+          </div>
+
           <label class="toggle-row">
             <span>
-              <strong>Auto-switch on quota/429</strong>
-              <small>Automatically rotates to the next ready key when rate-limited</small>
+              <strong>Auto-switch on limit/429</strong>
+              <small>Automatically rotates to the next ready key when limited or exhausted</small>
             </span>
             <input type="checkbox" id="autoFailoverToggle" checked />
             <span class="switch" aria-hidden="true"></span>
@@ -496,21 +531,21 @@
 
         <div class="diag-card">
           <div class="diag-header">
-            <h3>Add Extra Local Keys (Browser Only)</h3>
+            <h3>Add API Key(s) — <span id="addKeyProviderLabel">Gemini TTS</span></h3>
             <span class="badge badge-bridge">Stored on this device only</span>
           </div>
           <p class="field-hint">
-            Extra keys are saved only in your browser's <code>localStorage</code> and sent per request via header—never written to server disk or logs. Keep them private rather than using them on public multi-user sites.
+            Browser-added keys stay in your browser <code>localStorage</code> and are sent only over request headers — never saved to server disk. Paste one key or multiple keys separated by commas/newlines (no limit).
           </p>
           <div class="add-key-row">
-            <input
-              type="password"
+            <textarea
               id="extraKeyInput"
               class="input"
-              placeholder="Paste extra Gemini API key (never shown after adding)"
+              rows="2"
+              placeholder="Paste 1 or more API keys (comma or newline separated) — never shown after adding"
               autocomplete="off"
-            />
-            <button type="button" class="btn btn-white btn-sm" id="addExtraKeyBtn">Add Key</button>
+            ></textarea>
+            <button type="button" class="btn btn-white btn-sm" id="addExtraKeyBtn">Add Key(s)</button>
           </div>
           <div class="extra-keys-list" id="extraKeysList"></div>
         </div>

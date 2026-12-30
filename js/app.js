@@ -17,6 +17,7 @@ import {
 } from './audio.js';
 import { saveJob, loadJob, clearJob } from './queue.js';
 import * as geminiProxy from './engines/geminiProxy.js';
+import * as elevenlabsProxy from './engines/elevenlabsProxy.js';
 import * as groqProxy from './engines/groqProxy.js';
 import * as hfBridge from './engines/hfBridge.js';
 import * as browserSpeech from './engines/browserSpeech.js';
@@ -27,11 +28,19 @@ import * as laptopDirect from './engines/laptopDirect.js';
 const HISTORY_KEY = 'voxflow_studio_history_v1';
 const BRIDGE_URLS_KEY = 'voxflow_studio_bridge_urls_v1';
 const EXTRA_KEYS_KEY = 'voxflow_studio_extra_keys_v1';
+const EXTRA_KEYS_MAP_KEY = 'voxflow_studio_extra_keys_by_provider_v1';
 const AUTO_FAILOVER_KEY = 'voxflow_studio_auto_failover_v1';
 const EDGE_FALLBACK_KEY = 'voxflow_studio_edge_fallback_v1';
 const PREFS_KEY = 'voxflow_studio_prefs_v1';
 
 const savedPrefs = loadJson(PREFS_KEY, {});
+const legacyGeminiKeys = loadJson(EXTRA_KEYS_KEY, []);
+const loadedKeysMap = loadJson(EXTRA_KEYS_MAP_KEY, null) || {
+  gemini: Array.isArray(legacyGeminiKeys) ? legacyGeminiKeys : [],
+  elevenlabs: [],
+  groq: [],
+  hf: []
+};
 
 function savePrefs() {
   saveJson(PREFS_KEY, {
@@ -58,7 +67,25 @@ const state = {
     typeof savedPrefs.fallbackToEdgeOn429 === 'boolean'
       ? savedPrefs.fallbackToEdgeOn429
       : false,
-  extraKeys: loadJson(EXTRA_KEYS_KEY, []),
+  extraKeys: loadedKeysMap.gemini || [],
+  extraKeysByProvider: {
+    gemini: loadedKeysMap.gemini || [],
+    elevenlabs: loadedKeysMap.elevenlabs || [],
+    groq: loadedKeysMap.groq || [],
+    hf: loadedKeysMap.hf || []
+  },
+  keyPoolActiveProvider: 'gemini',
+  elInfo: {
+    configured: false,
+    ok: false,
+    totalRemainingCredits: 0,
+    keyPool: [],
+    models: [],
+    voices: []
+  },
+  elModelId: typeof savedPrefs.elModelId === 'string' && savedPrefs.elModelId ? savedPrefs.elModelId : 'eleven_flash_v2_5',
+  elVoiceId: typeof savedPrefs.elVoiceId === 'string' ? savedPrefs.elVoiceId : '',
+  elStability: Number.isFinite(Number(savedPrefs.elStability)) ? Number(savedPrefs.elStability) : 0.5,
   selectedGeminiModel: typeof savedPrefs.selectedGeminiModel === 'string' ? savedPrefs.selectedGeminiModel : '',
   voice: typeof savedPrefs.voice === 'string' && savedPrefs.voice ? savedPrefs.voice : 'Kore',
   groqVoice: 'diana',
@@ -71,9 +98,10 @@ const state = {
   refAudioBase64: '',
   refAudioMime: '',
   providers: {
-    gemini: { configured: false, keyCount: 0, ready: false },
-    groq: { configured: false, ready: false, availableTtsModels: [] },
-    hf: { configured: false, ready: false, username: null }
+    gemini: { configured: false, keyCount: 0, ready: false, keyPool: [] },
+    elevenlabs: { configured: false, keyCount: 0, ready: false, totalRemainingCredits: 0, keyPool: [] },
+    groq: { configured: false, ready: false, availableTtsModels: [], keyPool: [] },
+    hf: { configured: false, ready: false, username: null, keyPool: [] }
   },
   pendingRecoveryJob: null,
   waitActionResolver: null,
@@ -118,8 +146,20 @@ const el = {
   resetCooldownsBtn: document.getElementById('resetCooldownsBtn'),
   autoFailoverToggle: document.getElementById('autoFailoverToggle'),
   keyPoolList: document.getElementById('keyPoolList'),
+  keyPoolProviderTabs: document.getElementById('keyPoolProviderTabs'),
+  addKeyProviderLabel: document.getElementById('addKeyProviderLabel'),
   providerOverviewStrip: document.getElementById('providerOverviewStrip'),
   extraKeyInput: document.getElementById('extraKeyInput'),
+  estimatorBar: document.getElementById('estimatorBar'),
+  estRemaining: document.getElementById('estRemaining'),
+  estCost: document.getElementById('estCost'),
+  estAddKeyBtn: document.getElementById('estAddKeyBtn'),
+  estSwitchHalfBtn: document.getElementById('estSwitchHalfBtn'),
+  elevenlabsSection: document.getElementById('elevenlabsSection'),
+  elModelSelect: document.getElementById('elModelSelect'),
+  elStabilitySlider: document.getElementById('elStabilitySlider'),
+  elStabilityValue: document.getElementById('elStabilityValue'),
+  elCreditsHint: document.getElementById('elCreditsHint'),
   addExtraKeyBtn: document.getElementById('addExtraKeyBtn'),
   extraKeysList: document.getElementById('extraKeysList'),
 
@@ -285,6 +325,15 @@ function getCurrentVoiceFingerprint() {
       voice: state.voice || 'Kore'
     };
   }
+  if (model.id === 'elevenlabs-tts') {
+    if (state.elInfo.ok) {
+      return { text: 'ElevenLabs Ready', cls: 'badge-ready' };
+    }
+    if (state.elInfo.configured) {
+      return { text: 'Add Credits', cls: 'badge-offline' };
+    }
+    return { text: 'Add Key', cls: 'badge-phase2' };
+  }
   if (model.id === 'groq-tts') {
     const g = state.providers && state.providers.groq;
     if (g && g.configured && Array.isArray(g.availableTtsModels) && g.availableTtsModels.length > 0) {
@@ -366,6 +415,98 @@ function updateCounts() {
         ? `1 chunk (≤${limit})`
         : `${chunks.length} chunks (≤${limit})`;
   }
+  updateEstimatorAndLock();
+}
+
+function getElevenLabsModelCostFactor(modelId) {
+  const found = (state.elInfo.models || []).find((m) => m.modelId === modelId);
+  if (found && Number.isFinite(Number(found.costFactor))) return Number(found.costFactor);
+  const id = String(modelId || '').toLowerCase();
+  if (id.includes('flash') || id.includes('turbo')) return 0.5;
+  return 1.0;
+}
+
+function updateEstimatorAndLock() {
+  if (!el.estimatorBar || !el.estRemaining || !el.estCost) return;
+  const model = getSelectedModel();
+  const raw = el.scriptInput ? el.scriptInput.value : '';
+  const prepared = state.sanitizeForSpeech ? sanitizeTextForSpeech(raw) : raw.trim();
+  const len = prepared.length;
+
+  let remainingLabel = 'Unlimited (0 credits)';
+  let costLabel = len > 0 ? `0 credits (Free · ${len.toLocaleString()} chars)` : '0 credits';
+  let locked = false;
+  let lockProvider = null;
+  let canSwitchHalf = false;
+
+  if (model.engineType === 'elevenlabs-proxy') {
+    const factor = getElevenLabsModelCostFactor(state.elModelId);
+    const estCredits = len > 0 ? Math.ceil(len * factor) : 0;
+    const pool = state.elInfo.keyPool || [];
+    const remaining = Number(state.elInfo.totalRemainingCredits) || 0;
+    const activeKeys = pool.filter((k) => k.status === 'ready').length;
+
+    remainingLabel =
+      pool.length === 0
+        ? 'ElevenLabs: 0 keys configured'
+        : `Remaining: ${remaining.toLocaleString()} credits (${activeKeys} ready / ${pool.length} key${pool.length === 1 ? '' : 's'})`;
+    costLabel = `This script: ~${estCredits.toLocaleString()} credits (${factor}x ${state.elModelId})`;
+
+    if (pool.length === 0 || activeKeys === 0) {
+      locked = true;
+      lockProvider = 'elevenlabs';
+    } else if (estCredits > remaining) {
+      locked = true;
+      lockProvider = 'elevenlabs';
+      if (factor > 0.5 && Math.ceil(len * 0.5) <= remaining) {
+        canSwitchHalf = true;
+      }
+    }
+  } else if (model.engineType === 'gemini-proxy') {
+    const pool = Array.isArray(state.apiHealth.keyPool) ? state.apiHealth.keyPool : [];
+    const valid = pool.filter((k) => k.status !== 'invalid');
+    const chunks = chunkText(prepared);
+    const activeModel = state.selectedGeminiModel || state.apiHealth.activeTtsModel || 'gemini-2.5-flash-preview-tts';
+    const readyNow = valid.filter((k) => !(k.cooldownModels && k.cooldownModels[activeModel] > 0)).length;
+    remainingLabel = `Gemini: ${readyNow}/${valid.length} key(s) ready`;
+    costLabel = len > 0 ? `This script: ~${len.toLocaleString()} chars · ${chunks.length} chunk(s)` : '0 chars';
+    if (valid.length === 0 && state.apiHealth.statusCode !== null) {
+      locked = true;
+      lockProvider = 'gemini';
+    }
+  } else if (model.engineType === 'groq-proxy') {
+    const gr = (state.providers && state.providers.groq) || {};
+    remainingLabel = gr.configured ? `Groq: ${gr.keyCount || 1} key(s) active` : 'Groq: 0 keys configured';
+    costLabel = len > 0 ? `This script: ~${len.toLocaleString()} chars` : '0 chars';
+    if (!gr.configured && state.apiHealth.statusCode !== null) {
+      locked = true;
+      lockProvider = 'groq';
+    }
+  } else if (model.engineType === 'online-bridge') {
+    const hf = (state.providers && state.providers.hf) || {};
+    remainingLabel = hf.ready ? `HF: ${hf.keyCount || 1} token(s) ready · ZeroGPU queue` : 'HF: Token not configured';
+    costLabel = len > 0 ? `This script: ~${len.toLocaleString()} chars` : '0 chars';
+  }
+
+  el.estRemaining.textContent = remainingLabel;
+  el.estCost.textContent = costLabel;
+  el.estimatorBar.classList.toggle('is-locked', locked);
+  if (el.estAddKeyBtn) {
+    el.estAddKeyBtn.classList.toggle('hidden', !locked);
+    el.estAddKeyBtn.dataset.provider = lockProvider || 'elevenlabs';
+  }
+  if (el.estSwitchHalfBtn) {
+    el.estSwitchHalfBtn.classList.toggle('hidden', !canSwitchHalf);
+  }
+
+  if (!state.isGenerating) {
+    el.generateBtn.disabled = locked;
+    if (el.autoPilotBtn) el.autoPilotBtn.disabled = locked;
+    el.generateBtnLabel.textContent = locked ? '🔒 Limit / No Key' : 'Generate Speech';
+    if (el.autoPilotBtnLabel) {
+      el.autoPilotBtnLabel.textContent = locked ? '🔒 Auto-Pilot Locked' : 'Auto-Pilot (Full Script → Audio)';
+    }
+  }
 }
 
 function getBadgeForModel(model) {
@@ -373,6 +514,15 @@ function getBadgeForModel(model) {
     if (state.apiHealth.ok) return { text: 'API Ready', cls: 'badge-ready' };
     if (state.apiHealth.statusCode === null) return { text: 'Checking…', cls: 'badge-phase2' };
     return { text: 'API Offline', cls: 'badge-offline' };
+  }
+  if (model.id === 'elevenlabs-tts') {
+    if (state.elInfo.ok) {
+      return { text: 'ElevenLabs Ready', cls: 'badge-ready' };
+    }
+    if (state.elInfo.configured) {
+      return { text: 'Add Credits', cls: 'badge-offline' };
+    }
+    return { text: 'Add Key', cls: 'badge-phase2' };
   }
   if (model.id === 'groq-tts') {
     const g = state.providers && state.providers.groq;
@@ -446,6 +596,7 @@ function selectModel(modelId) {
   hideAlert();
   renderModels();
   renderInspector();
+  updateEstimatorAndLock();
 }
 
 function renderVoiceOptions() {
@@ -471,6 +622,15 @@ function renderVoiceOptions() {
     return;
   }
 
+  if (model.id === 'elevenlabs-tts') {
+    if (state.elInfo.ok) {
+      return { text: 'ElevenLabs Ready', cls: 'badge-ready' };
+    }
+    if (state.elInfo.configured) {
+      return { text: 'Add Credits', cls: 'badge-offline' };
+    }
+    return { text: 'Add Key', cls: 'badge-phase2' };
+  }
   if (model.id === 'groq-tts') {
     const g = state.providers && state.providers.groq;
     if (g && g.configured && Array.isArray(g.availableTtsModels) && g.availableTtsModels.length > 0) {
@@ -502,6 +662,29 @@ function renderVoiceOptions() {
       opt.value = v.id;
       opt.textContent = `${v.id} (${v.gender})`;
       if (v.id === preferred) opt.selected = true;
+      el.voiceSelect.appendChild(opt);
+    }
+    return;
+  }
+
+  if (model.id === 'elevenlabs-tts') {
+    const voices = state.elInfo.voices || [];
+    if (voices.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = state.elInfo.configured ? 'Loading voices…' : 'Add ElevenLabs key';
+      el.voiceSelect.appendChild(opt);
+      return;
+    }
+    if (!state.elVoiceId || !voices.some((v) => v.voiceId === state.elVoiceId)) {
+      state.elVoiceId = voices[0].voiceId;
+    }
+    for (const v of voices) {
+      const opt = document.createElement('option');
+      opt.value = v.voiceId;
+      const accent = v.labels && v.labels.accent ? ` · ${v.labels.accent}` : '';
+      opt.textContent = `${v.name}${accent}`;
+      if (v.voiceId === state.elVoiceId) opt.selected = true;
       el.voiceSelect.appendChild(opt);
     }
     return;
@@ -596,6 +779,12 @@ function renderInspector() {
     'hidden',
     !(state.language === 'ml' && model.engineType === 'gemini-proxy')
   );
+  if (el.elevenlabsSection) {
+    el.elevenlabsSection.classList.toggle('hidden', model.engineType !== 'elevenlabs-proxy');
+    if (model.engineType === 'elevenlabs-proxy') {
+      renderElevenLabsControls();
+    }
+  }
   el.geminiModelSection.classList.toggle('hidden', model.engineType !== 'gemini-proxy');
   if (el.kokoroSection) {
     el.kokoroSection.classList.toggle('hidden', model.engineType !== 'kokoro-browser');
@@ -705,36 +894,119 @@ function maskLocalKey(raw) {
   return s.length >= 4 ? `…${s.slice(-4)}` : '…****';
 }
 
+function renderElevenLabsControls() {
+  if (el.elModelSelect) {
+    const models = state.elInfo.models || [];
+    el.elModelSelect.innerHTML = '';
+    if (models.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = state.elModelId;
+      opt.textContent = state.elModelId;
+      el.elModelSelect.appendChild(opt);
+    } else {
+      if (!models.some((m) => m.modelId === state.elModelId)) {
+        state.elModelId = models[0].modelId;
+      }
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.modelId;
+        const mlTag = m.supportsMalayalam ? ' · ML' : '';
+        opt.textContent = `${m.name} (${m.costFactor}x${mlTag})`;
+        if (m.modelId === state.elModelId) opt.selected = true;
+        el.elModelSelect.appendChild(opt);
+      }
+    }
+  }
+  if (el.elStabilitySlider && el.elStabilityValue) {
+    el.elStabilitySlider.value = String(state.elStability);
+    el.elStabilityValue.textContent = Number(state.elStability).toFixed(2);
+  }
+  if (el.elCreditsHint) {
+    el.elCreditsHint.textContent = state.elInfo.configured
+      ? `${(state.elInfo.totalRemainingCredits || 0).toLocaleString()} credits left across ${(state.elInfo.keyPool || []).length} key(s).`
+      : 'Add an ElevenLabs key in Key Pool Manager to enable.';
+  }
+}
+
+async function refreshElevenLabsInfo() {
+  try {
+    const data = await elevenlabsProxy.fetchElevenLabsInfo({
+      extraKeys: state.extraKeysByProvider.elevenlabs || []
+    });
+    state.elInfo = {
+      configured: Boolean(data.configured),
+      ok: Boolean(data.ok),
+      totalRemainingCredits: Number(data.totalRemainingCredits) || 0,
+      keyPool: Array.isArray(data.keyPool) ? data.keyPool : [],
+      models: Array.isArray(data.models) ? data.models : [],
+      voices: Array.isArray(data.voices) ? data.voices : []
+    };
+  } catch (_) {
+    // non-fatal
+  }
+  renderModels();
+  if (getSelectedModel().id === 'elevenlabs-tts') {
+    renderElevenLabsControls();
+    renderVoiceOptions();
+  }
+  renderKeyPool();
+  updateEstimatorAndLock();
+}
+
 function renderProviderOverview() {
   if (!el.providerOverviewStrip) return;
   const p = state.providers || {};
   const g = p.gemini || {};
+  const elp = state.elInfo || {};
   const gr = p.groq || {};
   const hf = p.hf || {};
   const chips = [
-    `<span class="badge ${g.ready ? 'badge-ready' : 'badge-offline'}">Gemini: ${g.keyCount || 0} Key(s) ${g.ready ? 'Ready' : 'Check'}</span>`,
+    `<span class="badge ${g.ready ? 'badge-ready' : 'badge-offline'}">Gemini: ${g.keyCount || 0} Key(s)</span>`,
+    `<span class="badge ${elp.ok ? 'badge-ready' : (elp.configured ? 'badge-offline' : 'badge-phase2')}">ElevenLabs: ${elp.configured ? `${(elp.totalRemainingCredits || 0).toLocaleString()} cr` : 'Not Set'}</span>`,
     `<span class="badge ${gr.ready ? 'badge-ready' : 'badge-phase2'}">Groq: ${gr.ready ? 'Ready' : (gr.configured ? 'Configured' : 'Not Set')}</span>`,
     `<span class="badge ${hf.ready ? 'badge-ready' : 'badge-phase2'}">Hugging Face: ${hf.ready ? `Ready (${escapeHtml(hf.username || 'ok')})` : 'Not Set'}</span>`,
-    `<span class="badge ${state.edgeLocalOnline ? 'badge-ready' : 'badge-phase2'}">edge-tts Local: ${state.edgeLocalOnline ? 'Online' : 'Offline'}</span>`,
-    `<span class="badge badge-bridge">Kokoro-82M: Browser Direct</span>`
+    `<span class="badge ${state.edgeLocalOnline ? 'badge-ready' : 'badge-phase2'}">edge-tts: ${state.edgeLocalOnline ? 'Online' : 'Offline'}</span>`
   ];
   el.providerOverviewStrip.innerHTML = chips.join('');
 }
 
+function getPoolArrayForProvider(provider) {
+  if (provider === 'elevenlabs') return state.elInfo.keyPool || [];
+  if (provider === 'groq') return (state.providers.groq && state.providers.groq.keyPool) || [];
+  if (provider === 'hf') return (state.providers.hf && state.providers.hf.keyPool) || [];
+  return state.apiHealth.keyPool || [];
+}
+
 function renderKeyPool() {
   renderProviderOverview();
-  const pool = Array.isArray(state.apiHealth.keyPool) ? state.apiHealth.keyPool : [];
+  const totalReady =
+    (state.apiHealth.keyPool || []).filter((k) => k.status === 'ready').length +
+    (state.elInfo.keyPool || []).filter((k) => k.status === 'ready').length +
+    ((state.providers.groq && state.providers.groq.keyPool) || []).filter((k) => k.status === 'ready').length +
+    ((state.providers.hf && state.providers.hf.keyPool) || []).filter((k) => k.status === 'ready').length;
   if (el.keyPoolCount) {
-    el.keyPoolCount.textContent = String(pool.length);
+    el.keyPoolCount.textContent = String(totalReady);
   }
   if (el.autoFailoverToggle) {
     el.autoFailoverToggle.checked = Boolean(state.autoFailover);
   }
 
+  const activeProvider = state.keyPoolActiveProvider || 'gemini';
+  const labelMap = { gemini: 'Gemini TTS', elevenlabs: 'ElevenLabs', groq: 'Groq', hf: 'Hugging Face' };
+  if (el.addKeyProviderLabel) {
+    el.addKeyProviderLabel.textContent = labelMap[activeProvider] || activeProvider;
+  }
+  if (el.keyPoolProviderTabs) {
+    for (const tab of el.keyPoolProviderTabs.querySelectorAll('[data-kp-provider]')) {
+      tab.classList.toggle('active', tab.dataset.kpProvider === activeProvider);
+    }
+  }
+
+  const pool = getPoolArrayForProvider(activeProvider);
   if (el.keyPoolList) {
     el.keyPoolList.innerHTML = '';
     if (pool.length === 0) {
-      el.keyPoolList.innerHTML = '<p class="empty-history">No keys detected yet. Add one in .env.local or below.</p>';
+      el.keyPoolList.innerHTML = `<p class="empty-history">No ${escapeHtml(labelMap[activeProvider])} keys detected. Paste one below.</p>`;
     } else {
       for (const k of pool) {
         const row = document.createElement('div');
@@ -742,15 +1014,23 @@ function renderKeyPool() {
         const statusCls =
           k.status === 'ready'
             ? 'badge-ready'
-            : k.status === 'cooldown'
-            ? 'badge-bridge'
-            : 'badge-offline';
+            : k.status === 'exhausted'
+            ? 'badge-offline'
+            : k.status === 'invalid'
+            ? 'badge-offline'
+            : 'badge-bridge';
         const statusLabel =
-          k.status === 'ready'
-            ? 'Ready'
-            : k.status === 'cooldown'
-            ? `Cooldown ${k.cooldownRemainingSec || 0}s`
-            : 'Invalid';
+          k.status === 'exhausted'
+            ? 'Exhausted'
+            : k.status === 'invalid'
+            ? 'Invalid'
+            : k.cooldownRemainingSec > 0
+            ? `Cooldown ${k.cooldownRemainingSec}s`
+            : 'Ready';
+        const quotaText =
+          k.quota && Number.isFinite(k.quota.remaining)
+            ? ` · ${k.quota.remaining.toLocaleString()} credits left`
+            : '';
         row.innerHTML = `
           <div class="keypool-meta">
             <strong>${escapeHtml(k.id)}</strong>
@@ -758,31 +1038,36 @@ function renderKeyPool() {
             <span class="badge ${statusCls}">${escapeHtml(statusLabel)}</span>
             <span class="badge badge-phase2">${escapeHtml(k.source)}</span>
           </div>
-          <div class="keypool-stats">req: ${k.requests || 0} · fail: ${k.failures || 0}${k.lastErrorCode ? ' · last ' + k.lastErrorCode : ''}</div>
+          <div class="keypool-stats">req: ${k.requests || 0} · fail: ${k.failures || 0}${quotaText}</div>
         `;
         el.keyPoolList.appendChild(row);
       }
     }
   }
 
+  const localKeys = state.extraKeysByProvider[activeProvider] || [];
   if (el.extraKeysList) {
     el.extraKeysList.innerHTML = '';
-    for (let i = 0; i < state.extraKeys.length; i++) {
-      const masked = maskLocalKey(state.extraKeys[i]);
+    for (let i = 0; i < localKeys.length; i++) {
+      const masked = maskLocalKey(localKeys[i]);
       const row = document.createElement('div');
       row.className = 'keypool-row';
       row.innerHTML = `
         <div class="keypool-meta">
-          <span>Local key #${i + 1}</span>
+          <span>Browser key #${i + 1}</span>
           <code>${escapeHtml(masked)}</code>
         </div>
         <button type="button" class="btn-link" data-remove-key="${i}">Remove</button>
       `;
       row.querySelector('[data-remove-key]').addEventListener('click', () => {
-        state.extraKeys.splice(i, 1);
+        localKeys.splice(i, 1);
+        state.extraKeysByProvider[activeProvider] = localKeys;
+        state.extraKeys = state.extraKeysByProvider.gemini;
+        saveJson(EXTRA_KEYS_MAP_KEY, state.extraKeysByProvider);
         saveJson(EXTRA_KEYS_KEY, state.extraKeys);
         renderKeyPool();
         runHealthCheck();
+        if (activeProvider === 'elevenlabs') refreshElevenLabsInfo();
       });
       el.extraKeysList.appendChild(row);
     }
@@ -850,7 +1135,7 @@ async function runHealthCheck({ testAll = false } = {}) {
 
   try {
     const data = await geminiProxy.checkHealth({
-      extraKeys: state.extraKeys,
+      extraKeys: state.extraKeysByProvider,
       testAll
     });
     state.apiHealth = {
@@ -1058,6 +1343,47 @@ async function handleGenerate() {
     return;
   }
 
+  // ElevenLabs Cloud Proxy (/api/elevenlabs)
+  if (model.engineType === 'elevenlabs-proxy') {
+    const cleaned = state.sanitizeForSpeech ? sanitizeTextForSpeech(text) : text;
+    const chunks =
+      Array.isArray(state.directedChunks) && state.directedChunks.length > 0
+        ? state.directedChunks.map((c) => c.text)
+        : chunkText(cleaned, 1000);
+    const blobs = [];
+    setGenerating(true, chunks.length > 1 ? `ElevenLabs 1/${chunks.length}…` : 'Generating (ElevenLabs)…');
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        setGenerating(true, chunks.length > 1 ? `ElevenLabs ${i + 1}/${chunks.length}…` : 'Generating (ElevenLabs)…');
+        const r = await elevenlabsProxy.synthesizeElevenLabs({
+          text: chunks[i],
+          voiceId: state.elVoiceId,
+          modelId: state.elModelId,
+          stability: state.elStability,
+          speed: state.speed,
+          autoFailover: state.autoFailover,
+          extraKeys: state.extraKeysByProvider.elevenlabs || []
+        });
+        blobs.push(r.blob);
+      }
+      const merged = blobs.length === 1 ? blobs[0] : await stitchAudioBlobs(blobs, blobs.map(() => 240));
+      const url = loadAudioBlob(merged, true);
+      addHistoryEntry({
+        text: cleaned,
+        modelName: `ElevenLabs (${state.elModelId})`,
+        voice: state.elVoiceId,
+        language: state.language,
+        blobUrl: url
+      });
+      refreshElevenLabsInfo();
+    } catch (err) {
+      showAlert('ElevenLabs Error', `${err.message}${err.details ? ' ' + err.details : ''}`);
+    } finally {
+      setGenerating(false);
+    }
+    return;
+  }
+
   // Groq TTS Proxy (/api/groq-tts)
   if (model.engineType === 'groq-proxy') {
     setGenerating(true, 'Generating (Groq)…');
@@ -1172,7 +1498,16 @@ async function handleGenerate() {
 
   // Phase 2 Laptop Direct slot (edge-tts Local is LIVE!)
   if (model.engineType === 'laptop-direct') {
-    if (model.id === 'groq-tts') {
+    if (model.id === 'elevenlabs-tts') {
+    if (state.elInfo.ok) {
+      return { text: 'ElevenLabs Ready', cls: 'badge-ready' };
+    }
+    if (state.elInfo.configured) {
+      return { text: 'Add Credits', cls: 'badge-offline' };
+    }
+    return { text: 'Add Key', cls: 'badge-phase2' };
+  }
+  if (model.id === 'groq-tts') {
     const g = state.providers && state.providers.groq;
     if (g && g.configured && Array.isArray(g.availableTtsModels) && g.availableTtsModels.length > 0) {
       return { text: 'Groq Ready', cls: 'badge-ready' };
@@ -1752,6 +2087,42 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
           break;
         }
 
+        // Direct ElevenLabs Auto-Pilot path (strictly locked voice & model!)
+        if (getSelectedModel().engineType === 'elevenlabs-proxy') {
+          try {
+            const elRes = await elevenlabsProxy.synthesizeElevenLabs(
+              {
+                text: scenes[i].text,
+                voiceId: state.elVoiceId,
+                modelId: state.elModelId,
+                stability: state.elStability,
+                speed: state.speed,
+                autoFailover: state.autoFailover,
+                extraKeys: state.extraKeysByProvider.elevenlabs || []
+              },
+              controller.signal
+            );
+            scenes[i].blob = elRes.blob;
+            scenes[i].status = 'done';
+            scenes[i].modelUsed = elRes.activeModel || state.elModelId;
+            scenes[i].keySlot = elRes.keySlot || '';
+            scenes[i].voiceFingerprint = { engine: 'elevenlabs-proxy', model: state.elModelId, voice: state.elVoiceId };
+            renderDirectorPanel();
+            await saveJob({ scriptText: rawText, language: state.language, voiceFingerprint: scenes[i].voiceFingerprint, chunks: scenes });
+            refreshElevenLabsInfo();
+            break;
+          } catch (err) {
+            if (err && err.name === 'AbortError') throw err;
+            if (err.status === 429 || err.status === 503) {
+              const savedCount = scenes.filter((c) => c.blob).length;
+              const action = await waitForCooldownOrAction(err.retryAfterSec || 35, i, scenes.length, savedCount, controller.signal);
+              if (action === 'pause') throw Object.assign(new Error('Paused by user'), { name: 'AbortError' });
+              continue;
+            }
+            throw err;
+          }
+        }
+
         // Strict Gemini TTS path: concise verified style prefix, locked voiceName & locked model!
         const activeStyle =
           (el.styleInput && el.styleInput.value.trim()) ||
@@ -1810,10 +2181,8 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
 
             waitCycles += 1;
             if (waitCycles > maxWaitCycles) {
-              scenes[i].status = 'failed';
-              scenes[i].error = err.message || 'Max wait cycles reached';
-              renderDirectorPanel();
-              throw err;
+              // Keep auto-waiting cleanly on temporary 429 cooldowns until user pauses
+              waitCycles = 0;
             }
 
             const savedCount = scenes.filter((c) => c.blob).length;
@@ -2274,6 +2643,8 @@ function bindEvents() {
     const model = getSelectedModel();
     if (model.engineType === 'browser-native') {
       state.browserVoiceURI = el.voiceSelect.value;
+    } else if (model.id === 'elevenlabs-tts') {
+      state.elVoiceId = el.voiceSelect.value;
     } else if (model.id === 'edge-tts-local') {
       state.edgeVoiceId = el.voiceSelect.value;
     } else if (model.id === 'groq-tts') {
@@ -2454,17 +2825,61 @@ function bindEvents() {
       saveJson(AUTO_FAILOVER_KEY, state.autoFailover);
     });
   }
+  if (el.keyPoolProviderTabs) {
+    el.keyPoolProviderTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-kp-provider]');
+      if (!btn) return;
+      state.keyPoolActiveProvider = btn.dataset.kpProvider;
+      renderKeyPool();
+    });
+  }
+  if (el.estAddKeyBtn) {
+    el.estAddKeyBtn.addEventListener('click', () => {
+      state.keyPoolActiveProvider = el.estAddKeyBtn.dataset.provider || 'elevenlabs';
+      renderKeyPool();
+      el.keyPoolModal.classList.remove('hidden');
+    });
+  }
+  if (el.estSwitchHalfBtn) {
+    el.estSwitchHalfBtn.addEventListener('click', () => {
+      const halfModel = (state.elInfo.models || []).find((m) => Number(m.costFactor) <= 0.5);
+      if (halfModel) {
+        state.elModelId = halfModel.modelId;
+        renderElevenLabsControls();
+        updateEstimatorAndLock();
+      }
+    });
+  }
+  if (el.elModelSelect) {
+    el.elModelSelect.addEventListener('change', () => {
+      state.elModelId = el.elModelSelect.value;
+      updateEstimatorAndLock();
+    });
+  }
+  if (el.elStabilitySlider) {
+    el.elStabilitySlider.addEventListener('input', () => {
+      state.elStability = Number(el.elStabilitySlider.value);
+      if (el.elStabilityValue) el.elStabilityValue.textContent = state.elStability.toFixed(2);
+    });
+  }
   if (el.addExtraKeyBtn) {
     el.addExtraKeyBtn.addEventListener('click', () => {
-      const val = (el.extraKeyInput.value || '').trim();
-      if (!val) return;
-      if (!state.extraKeys.includes(val)) {
-        state.extraKeys.push(val);
-        saveJson(EXTRA_KEYS_KEY, state.extraKeys);
+      const provider = state.keyPoolActiveProvider || 'gemini';
+      const raw = (el.extraKeyInput.value || '').trim();
+      if (!raw) return;
+      const incoming = raw.split(/[,;\r\n]+/).map((s) => s.trim()).filter(Boolean);
+      const list = state.extraKeysByProvider[provider] || [];
+      for (const k of incoming) {
+        if (!list.includes(k)) list.push(k);
       }
+      state.extraKeysByProvider[provider] = list;
+      state.extraKeys = state.extraKeysByProvider.gemini;
+      saveJson(EXTRA_KEYS_MAP_KEY, state.extraKeysByProvider);
+      saveJson(EXTRA_KEYS_KEY, state.extraKeys);
       el.extraKeyInput.value = '';
       renderKeyPool();
       runHealthCheck();
+      if (provider === 'elevenlabs') refreshElevenLabsInfo();
     });
   }
   if (el.testAllKeysBtn) {
@@ -2522,5 +2937,6 @@ renderHistory();
 updateCounts();
 bindEvents();
 runHealthCheck();
+refreshElevenLabsInfo();
 checkEdgeBackend();
 checkPendingRecovery();

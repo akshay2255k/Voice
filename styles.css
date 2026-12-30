@@ -1216,6 +1216,39 @@ input[type='range'] {
   color: var(--amber);
 }
 
+.estimator-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: rgba(9, 9, 11, 0.55);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.estimator-bar.is-locked {
+  background: rgba(251, 113, 133, 0.1);
+  border-top-color: rgba(251, 113, 133, 0.35);
+  color: #fecdd3;
+}
+
+.estimator-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.estimator-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .provider-strip {
   display: flex;
   flex-wrap: wrap;
