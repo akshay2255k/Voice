@@ -192,6 +192,10 @@ const el = {
   elevenlabsSection: document.getElementById('elevenlabsSection'),
   elModelSelect: document.getElementById('elModelSelect'),
   elVoiceSearch: document.getElementById('elVoiceSearch'),
+  elVoiceSlotMount: document.getElementById('elVoiceSlotMount'),
+  voiceSection: document.getElementById('voiceSection'),
+  voiceBlock: document.getElementById('voiceBlock'),
+  genericSpeedSection: document.getElementById('genericSpeedSection'),
   elCustomVoiceId: document.getElementById('elCustomVoiceId'),
   elResetDefaultsBtn: document.getElementById('elResetDefaultsBtn'),
   elStabilitySlider: document.getElementById('elStabilitySlider'),
@@ -755,32 +759,58 @@ function renderVoiceOptions() {
   }
 
   if (model.id === 'elevenlabs-tts') {
-    const allVoices = state.elInfo.voices || [];
+    const allVoices = Array.isArray(state.elInfo.voices) ? state.elInfo.voices : [];
     const q = String(state.elVoiceSearch || '').trim().toLowerCase();
     // NEVER filter out ElevenLabs voices by Malayalam — multilingual voices speak Malayalam natively!
     const voices = q
       ? allVoices.filter((v) =>
-          `${v.name} ${v.accent} ${v.gender} ${v.category} ${v.useCase}`.toLowerCase().includes(q)
+          `${v.name || ''} ${v.accent || ''} ${v.gender || ''} ${v.category || ''} ${v.useCase || ''} ${v.description || ''}`
+            .toLowerCase()
+            .includes(q)
         )
       : allVoices;
+
+    if (allVoices.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.disabled = true;
+      opt.selected = true;
+      opt.textContent = state.elInfo.configured ? 'Loading ElevenLabs voices…' : 'Add ElevenLabs key in Key Pool';
+      el.voiceSelect.appendChild(opt);
+      return;
+    }
 
     if (voices.length === 0) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = allVoices.length > 0 ? 'No matching voices' : (state.elInfo.configured ? 'Loading voices…' : 'Add ElevenLabs key');
+      opt.disabled = true;
+      opt.selected = true;
+      opt.textContent = `No voices match "${q}" — clear filter`;
       el.voiceSelect.appendChild(opt);
       return;
     }
+
     if (!state.elVoiceId || !allVoices.some((v) => v.voiceId === state.elVoiceId)) {
       state.elVoiceId = allVoices[0].voiceId;
     }
+    let selectedAssigned = false;
     for (const v of voices) {
       const opt = document.createElement('option');
       opt.value = v.voiceId;
-      const meta = [v.accent, v.gender].filter(Boolean).join(', ');
-      opt.textContent = meta ? `${v.name} (${meta})` : v.name;
-      if (v.voiceId === state.elVoiceId) opt.selected = true;
+      const genderCap = v.gender ? v.gender.charAt(0).toUpperCase() + v.gender.slice(1) : '';
+      const accentCap = v.accent ? v.accent.charAt(0).toUpperCase() + v.accent.slice(1) : '';
+      const meta = [genderCap, accentCap].filter(Boolean).join(' · ');
+      const shortName = String(v.name || '').split(' - ')[0].trim() || v.name;
+      opt.textContent = meta ? `${shortName} — ${meta}` : v.name;
+      if (v.voiceId === state.elVoiceId) {
+        opt.selected = true;
+        selectedAssigned = true;
+      }
       el.voiceSelect.appendChild(opt);
+    }
+    if (!selectedAssigned && voices.length > 0) {
+      el.voiceSelect.selectedIndex = 0;
+      state.elVoiceId = voices[0].voiceId;
     }
     return;
   }
@@ -874,11 +904,26 @@ function renderInspector() {
     'hidden',
     !(state.language === 'ml' && model.engineType === 'gemini-proxy')
   );
+  const isElevenLabs = model.engineType === 'elevenlabs-proxy';
   if (el.elevenlabsSection) {
-    el.elevenlabsSection.classList.toggle('hidden', model.engineType !== 'elevenlabs-proxy');
-    if (model.engineType === 'elevenlabs-proxy') {
+    el.elevenlabsSection.classList.toggle('hidden', !isElevenLabs);
+    if (isElevenLabs) {
       renderElevenLabsControls();
     }
+  }
+  // Group Voice dropdown + Preview cleanly inside ElevenLabs Studio block when selected
+  if (el.voiceBlock && el.elVoiceSlotMount && el.voiceSection) {
+    if (isElevenLabs) {
+      if (el.voiceBlock.parentElement !== el.elVoiceSlotMount) {
+        el.elVoiceSlotMount.appendChild(el.voiceBlock);
+      }
+    } else if (el.voiceBlock.parentElement !== el.voiceSection) {
+      el.voiceSection.insertBefore(el.voiceBlock, el.voiceSection.firstChild);
+    }
+  }
+  // Eliminate duplicate Speed slider when ElevenLabs Studio (which has its own Speed slider) is active
+  if (el.genericSpeedSection) {
+    el.genericSpeedSection.classList.toggle('hidden', isElevenLabs);
   }
   el.geminiModelSection.classList.toggle('hidden', model.engineType !== 'gemini-proxy');
   if (el.kokoroSection) {
@@ -1095,9 +1140,9 @@ async function refreshElevenLabsInfo() {
     // non-fatal
   }
   renderModels();
+  renderVoiceOptions();
   if (getSelectedModel().id === 'elevenlabs-tts') {
     renderElevenLabsControls();
-    renderVoiceOptions();
   }
   renderKeyPool();
   updateEstimatorAndLock();
@@ -2660,19 +2705,43 @@ function bindEvents() {
         return;
       }
 
-      // ElevenLabs: 0-CREDIT official previewUrl!
+      // ElevenLabs: 0-CREDIT dedicated preview player via /api/elevenlabs?action=preview (no CORS/MIME silence!)
       if (model.engineType === 'elevenlabs-proxy') {
+        if (state.activePreviewAudio) {
+          state.activePreviewAudio.pause();
+          state.activePreviewAudio = null;
+          el.previewVoiceBtn.textContent = '▶ Preview';
+          return;
+        }
         const activeVoiceId = getActiveElevenLabsVoiceId();
+        if (!activeVoiceId) {
+          showAlert('Select a Voice', 'Wait for ElevenLabs voices to load or enter a Custom Voice ID.');
+          return;
+        }
         const vObj = (state.elInfo.voices || []).find((v) => v.voiceId === activeVoiceId);
         if (vObj && vObj.previewUrl) {
           stopAnyPlayback();
-          state.currentAudioUrl = vObj.previewUrl;
-          el.audioEl.src = vObj.previewUrl;
-          el.playPauseBtn.disabled = false;
-          el.seekBar.disabled = false;
-          el.audioEl.play().catch(() => {
-            showAlert('Preview Blocked', 'Browser blocked audio autoplay — press Play in the bottom player.');
-          });
+          const proxyUrl = `/api/elevenlabs?action=preview&voiceId=${encodeURIComponent(activeVoiceId)}`;
+          const previewAudio = new Audio(proxyUrl);
+          state.activePreviewAudio = previewAudio;
+          el.previewVoiceBtn.textContent = '■ Stop';
+          const cleanup = () => {
+            if (state.activePreviewAudio === previewAudio) {
+              state.activePreviewAudio = null;
+            }
+            el.previewVoiceBtn.textContent = '▶ Preview';
+          };
+          previewAudio.addEventListener('ended', cleanup, { once: true });
+          previewAudio.addEventListener('error', () => {
+            cleanup();
+            showAlert('Preview Failed', 'Could not play voice preview audio. Check network or try another voice.');
+          }, { once: true });
+          try {
+            await previewAudio.play();
+          } catch (playErr) {
+            cleanup();
+            showAlert('Preview Blocked', playErr && playErr.message ? playErr.message : 'Browser blocked audio playback.');
+          }
           return;
         }
         // Fallback tiny 2-word live sample if custom Voice ID has no previewUrl

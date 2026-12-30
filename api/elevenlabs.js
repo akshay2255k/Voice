@@ -244,6 +244,33 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    // 0-credit server-side voice preview proxy (avoids browser CORS / text/plain MIME issues)
+    if (req.query && req.query.action === 'preview') {
+      const voiceId = String(req.query.voiceId || '').trim();
+      if (!voiceId) {
+        return res.status(400).json({ error: 'voiceId is required for preview.' });
+      }
+      const firstValid = entries.find((e) => e.state.status !== 'invalid') || entries[0];
+      const voices = await fetchVoices(firstValid.key).catch(() => []);
+      const voiceObj = voices.find((v) => v.voiceId === voiceId);
+      if (!voiceObj || !voiceObj.previewUrl) {
+        return res.status(404).json({ error: 'No built-in preview URL available for this voice.' });
+      }
+      try {
+        const pr = await fetch(voiceObj.previewUrl);
+        if (!pr.ok) {
+          return res.status(502).json({ error: `Preview CDN returned HTTP ${pr.status}.` });
+        }
+        const buf = Buffer.from(await pr.arrayBuffer());
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Content-Length', String(buf.length));
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.status(200).send(buf);
+      } catch (err) {
+        return res.status(502).json({ error: `Failed to fetch voice preview: ${err.message}` });
+      }
+    }
+
     await Promise.all(entries.map((e) => fetchSubscription(e)));
     const firstValid = entries.find((e) => e.state.status !== 'invalid') || entries[0];
 

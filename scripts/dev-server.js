@@ -242,6 +242,9 @@ function handleStatic(req, res, pathname) {
     const ext = path.extname(fullPath).toLowerCase();
     res.statusCode = 200;
     res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
+    if (ext === '.html' || ext === '.js' || ext === '.css' || ext === '.mjs') {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     fs.createReadStream(fullPath).pipe(res);
   });
 }

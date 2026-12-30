@@ -1263,8 +1263,22 @@ input[type='range'] {
   gap: 8px;
 }
 
+.voice-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .el-custom-voice {
   margin-top: 2px;
+}
+
+#audioEl {
+  display: none;
+}
+
+.select {
+  color-scheme: dark;
 }
 
 .estimator-bar {
