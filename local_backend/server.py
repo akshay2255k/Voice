@@ -65,6 +65,30 @@ def _load_hf_token_in_memory() -> str:
     return ""
 
 
+def _is_parler_cached_locally() -> bool:
+    hub_dir = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface")) / "hub" / "models--ai4bharat--indic-parler-tts" / "snapshots"
+    if not hub_dir.exists():
+        return False
+    return any((snap / "config.json").exists() for snap in hub_dir.iterdir() if snap.is_dir())
+
+
+def _extract_full_error_chain(exc: BaseException) -> str:
+    parts = []
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        parts.append(str(cur))
+        cur = cur.__cause__ or cur.__context__
+    return " | ".join(parts)
+
+
+def _strip_bracket_tags(text: str) -> str:
+    # Strip inline audio/emotion tags like [excited], [warm], [pause 0.5s] so Parler never speaks them
+    cleaned = re.sub(r"\[[^\]]{1,40}\]", " ", text or "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _get_gpu_stats():
     try:
         import torch
@@ -158,16 +182,27 @@ class ParlerManager:
 
         try:
             load_kwargs = {"torch_dtype": torch_dtype}
+            tok_kwargs = {}
             if hf_token:
                 load_kwargs["token"] = hf_token
+                tok_kwargs["token"] = hf_token
 
-            model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID, **load_kwargs).to(self.device)
+            # 1. Offline-first load from local Hugging Face cache (works with Wi-Fi off)
+            try:
+                model = ParlerTTSForConditionalGeneration.from_pretrained(
+                    MODEL_ID, local_files_only=True, torch_dtype=torch_dtype
+                ).to(self.device)
+                tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
+                desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
+                description_tokenizer = AutoTokenizer.from_pretrained(desc_name, local_files_only=True)
+            except Exception:
+                # 2. Fall back to online download using HF_TOKEN
+                model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID, **load_kwargs).to(self.device)
+                tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, **tok_kwargs)
+                desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
+                description_tokenizer = AutoTokenizer.from_pretrained(desc_name, **tok_kwargs)
+
             model.eval()
-
-            tok_kwargs = {"token": hf_token} if hf_token else {}
-            tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, **tok_kwargs)
-            desc_name = getattr(getattr(model.config, "text_encoder", None), "_name_or_path", None) or MODEL_ID
-            description_tokenizer = AutoTokenizer.from_pretrained(desc_name, **tok_kwargs)
 
             self.model = model
             self.tokenizer = tokenizer
@@ -176,15 +211,23 @@ class ParlerManager:
             self.last_used = time.time()
             self.last_error = None
         except Exception as exc:
-            msg = str(exc)
-            if "403" in msg or "401" in msg or "restricted" in msg.lower() or "gated" in msg.lower():
+            chain = _extract_full_error_chain(exc)
+            low = chain.lower()
+            if "public gated repositories" in low or "fine-grained token" in low:
                 friendly = (
-                    "Access to ai4bharat/indic-parler-tts is restricted on Hugging Face. "
-                    "Visit https://huggingface.co/ai4bharat/indic-parler-tts, accept the license with the account linked to your HF_TOKEN, and retry."
+                    "HF_TOKEN is a fine-grained token without 'Read access to contents of all public gated repos you can access'. "
+                    "Enable that permission at https://huggingface.co/settings/tokens (or use a Read token) and retry."
                 )
                 self.last_error = friendly
                 raise PermissionError(friendly) from exc
-            self.last_error = msg
+            if "403" in chain or "401" in chain or "restricted" in low or "gated" in low or "authorized list" in low:
+                friendly = (
+                    "Access to ai4bharat/indic-parler-tts was denied (HTTP 401/403). "
+                    "Verify license access at https://huggingface.co/ai4bharat/indic-parler-tts and token permissions at https://huggingface.co/settings/tokens."
+                )
+                self.last_error = friendly
+                raise PermissionError(friendly) from exc
+            self.last_error = str(exc)
             raise
 
     def _split_sentences(self, text: str, max_chars: int = 220):
@@ -369,6 +412,7 @@ async def health():
             "indic-parler-tts": {
                 "ready": True,
                 "loaded": parler_manager.is_loaded(),
+                "cachedLocally": _is_parler_cached_locally(),
                 "modelId": MODEL_ID,
                 "device": "cuda" if gpu["cudaAvailable"] else "cpu",
                 "dtype": parler_manager.dtype_label if parler_manager.is_loaded() else ("bfloat16" if gpu["cudaAvailable"] else "float32"),
@@ -422,9 +466,9 @@ async def edge_tts_endpoint(payload: EdgeTtsRequest):
 
 @app.post("/tts/indic-parler")
 async def indic_parler_endpoint(payload: IndicParlerRequest):
-    text = payload.text.strip()
+    text = _strip_bracket_tags(payload.text)
     if not text:
-        return JSONResponse(status_code=400, content={"error": "Missing text"})
+        return JSONResponse(status_code=400, content={"error": "Missing text after stripping inline tags"})
 
     speaker = (payload.speaker or "Anjali").strip() or "Anjali"
     desc = (payload.description or "").strip()

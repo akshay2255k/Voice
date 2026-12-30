@@ -137,12 +137,26 @@ export async function synthesizeIndicParler({
   signal
 }) {
   const cleanUrl = (endpoint || DEFAULT_LOCAL_ENDPOINT).trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanUrl}/tts/indic-parler`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, speaker, description, style }),
-    signal
-  });
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(), 180000);
+  const onParentAbort = () => timeoutController.abort();
+  if (signal) {
+    if (signal.aborted) timeoutController.abort();
+    else signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  let res;
+  try {
+    res = await fetch(`${cleanUrl}/tts/indic-parler`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, speaker, description, style }),
+      signal: timeoutController.signal
+    });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onParentAbort);
+  }
 
   if (!res.ok) {
     const errJson = await res.json().catch(() => null);
