@@ -1339,6 +1339,22 @@ select option {
   transition: width 0.2s ease;
 }
 
+.parler-gpu-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(9, 9, 11, 0.55);
+  margin-bottom: 8px;
+}
+
+.parler-gpu-strip .field-hint {
+  margin: 0;
+}
+
 @media (max-width: 960px) {
   .studio-grid {
     grid-template-columns: 1fr;

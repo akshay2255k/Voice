@@ -62,7 +62,9 @@ function savePrefs() {
     elSpeakerBoost: state.elSpeakerBoost,
     elOutputFormat: state.elOutputFormat,
     elLanguageCode: state.elLanguageCode,
-    elNorm: state.elNorm
+    elNorm: state.elNorm,
+    parlerSpeaker: state.parlerSpeaker,
+    parlerDescription: state.parlerDescription
   });
 }
 
@@ -121,6 +123,21 @@ const state = {
   edgeLocalOnline: false,
   edgeVoices: [],
   edgeVoiceId: '',
+  parlerLocalOnline: false,
+  parlerLoaded: false,
+  parlerGpuName: '',
+  parlerVramTotalMb: 0,
+  parlerVramAllocMb: 0,
+  parlerSpeakers: [
+    { id: 'Anjali', name: 'Anjali (Malayalam Female · Clear & Natural)', language: 'ml', gender: 'Female' },
+    { id: 'Harish', name: 'Harish (Malayalam Male · Warm & Deep)', language: 'ml', gender: 'Male' },
+    { id: 'Anju', name: 'Anju (Malayalam Female · Soft & Expressive)', language: 'ml', gender: 'Female' },
+    { id: 'Jaya', name: 'Jaya (Indic Female · Crisp Narration)', language: 'ml', gender: 'Female' },
+    { id: 'Rohit', name: 'Rohit (Indic Male · Conversational)', language: 'en', gender: 'Male' },
+    { id: 'Divya', name: 'Divya (Indic Female · Studio Clear)', language: 'en', gender: 'Female' }
+  ],
+  parlerSpeaker: typeof savedPrefs.parlerSpeaker === 'string' && savedPrefs.parlerSpeaker ? savedPrefs.parlerSpeaker : 'Anjali',
+  parlerDescription: typeof savedPrefs.parlerDescription === 'string' ? savedPrefs.parlerDescription : '',
   refAudioBase64: '',
   refAudioMime: '',
   providers: {
@@ -275,6 +292,11 @@ const el = {
   kokoroStatusText: document.getElementById('kokoroStatusText'),
   kokoroProgressWrap: document.getElementById('kokoroProgressWrap'),
   kokoroProgressBar: document.getElementById('kokoroProgressBar'),
+  indicParlerSection: document.getElementById('indicParlerSection'),
+  parlerGpuStatus: document.getElementById('parlerGpuStatus'),
+  unloadGpuBtn: document.getElementById('unloadGpuBtn'),
+  parlerDescriptionInput: document.getElementById('parlerDescriptionInput'),
+  parlerPresets: document.getElementById('parlerPresets'),
   edgeFallbackToggle: document.getElementById('edgeFallbackToggle'),
   sanitizeToggle: document.getElementById('sanitizeToggle'),
   previewVoiceBtn: document.getElementById('previewVoiceBtn'),
@@ -406,6 +428,13 @@ function getCurrentVoiceFingerprint() {
       voice: state.edgeVoiceId || 'default'
     };
   }
+  if (model.id === 'indic-parler-local') {
+    return {
+      engine: 'indic-parler-local',
+      model: 'indic-parler-tts',
+      voice: state.parlerSpeaker || 'Anjali'
+    };
+  }
   return {
     engine: model.engineType,
     model: model.id,
@@ -441,6 +470,9 @@ function formatVoiceLockLabel(fp) {
   }
   if (fp.engine === 'edge-tts-local') {
     return `Voice locked: ${fp.voice} (edge-tts Local)`;
+  }
+  if (fp.engine === 'indic-parler-local') {
+    return `Voice locked: ${fp.voice} (Indic Parler-TTS Local GPU)`;
   }
   return `Voice locked: ${fp.voice} (${fp.engine})`;
 }
@@ -635,7 +667,14 @@ function getBadgeForModel(model) {
   }
   if (model.id === 'edge-tts-local') {
     if (state.edgeLocalOnline) return { text: 'Local Ready', cls: 'badge-ready' };
-    return { text: 'Offline · :8000', cls: 'badge-phase2' };
+    return { text: 'Offline · :8010', cls: 'badge-phase2' };
+  }
+  if (model.id === 'indic-parler-local') {
+    if (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') {
+      return { text: 'Laptop Local Only', cls: 'badge-phase2' };
+    }
+    if (state.parlerLocalOnline) return { text: 'Local GPU Ready', cls: 'badge-ready' };
+    return { text: 'Offline · :8010', cls: 'badge-phase2' };
   }
   if (model.badgeKind === 'ready') return { text: model.badge, cls: 'badge-ready' };
   if (model.badgeKind === 'bridge') return { text: model.badge, cls: 'badge-bridge' };
@@ -647,7 +686,8 @@ function renderModels() {
     filter: state.filter,
     sort: state.sort,
     apiOnline: state.apiHealth.ok || state.apiHealth.statusCode === null,
-    edgeLocalOnline: state.edgeLocalOnline
+    edgeLocalOnline: state.edgeLocalOnline,
+    parlerLocalOnline: state.parlerLocalOnline
   });
 
   // Update quick dropdown
@@ -717,6 +757,22 @@ function renderVoiceOptions() {
       opt.value = v.voiceURI;
       opt.textContent = `${v.name} (${v.lang})`;
       if (v.voiceURI === state.browserVoiceURI) opt.selected = true;
+      el.voiceSelect.appendChild(opt);
+    }
+    return;
+  }
+
+  if (model.id === 'indic-parler-local') {
+    const speakers = state.parlerSpeakers || [];
+    const preferred =
+      state.parlerSpeaker ||
+      (speakers.find((s) => s.language === state.language) || speakers[0] || { id: 'Anjali' }).id;
+    state.parlerSpeaker = preferred;
+    for (const sp of speakers) {
+      const opt = document.createElement('option');
+      opt.value = sp.id;
+      opt.textContent = sp.name;
+      if (sp.id === preferred) opt.selected = true;
       el.voiceSelect.appendChild(opt);
     }
     return;
@@ -942,12 +998,68 @@ function renderInspector() {
   const isLocal = model.engineType === 'laptop-direct';
   el.laptopSection.classList.toggle('hidden', !isLocal);
 
+  const isParler = model.id === 'indic-parler-local';
+  if (el.indicParlerSection) {
+    el.indicParlerSection.classList.toggle('hidden', !isParler);
+    if (isParler) {
+      renderIndicParlerControls();
+    }
+  }
+
   renderVoiceOptions();
 
   el.activeModelSummary.innerHTML = `
     <strong>${escapeHtml(model.name)}</strong> · ${escapeHtml(model.engine)}<br />
     ${escapeHtml(model.description)}
   `;
+}
+
+const PARLER_STYLE_PRESETS = [
+  { label: 'Clear Studio', text: 'voice is clear, crisp, and studio quality with moderate pace and natural pitch.' },
+  { label: 'Warm Storyteller', text: 'voice is warm, expressive, and engaging like a friendly storyteller in a quiet room.' },
+  { label: 'Energetic Teacher', text: 'voice is energetic, encouraging, and clear with lively pacing and bright intonation.' },
+  { label: 'Calm Documentary', text: 'voice is calm, steady, and measured like a professional documentary narrator.' },
+  { label: 'Deep Dramatic', text: 'voice is deep, resonant, and slightly slower with dramatic emphasis.' },
+  { label: 'Soft Emotional', text: 'voice is soft, gentle, and heartfelt with warm emotional tone.' }
+];
+
+function renderIndicParlerControls() {
+  if (el.parlerGpuStatus) {
+    if (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') {
+      el.parlerGpuStatus.textContent = 'Laptop Local Only — run start-local-backend.bat locally.';
+    } else if (!state.parlerLocalOnline) {
+      el.parlerGpuStatus.textContent = 'Offline — start local_backend (localhost:8010).';
+    } else {
+      const gpuLabel = state.parlerGpuName || 'CPU';
+      const vramLabel = state.parlerVramTotalMb
+        ? `${state.parlerVramAllocMb}/${state.parlerVramTotalMb} MB VRAM`
+        : 'CPU mode';
+      const loadLabel = state.parlerLoaded ? 'Model Loaded' : 'Idle (0 VRAM)';
+      el.parlerGpuStatus.textContent = `${gpuLabel} · ${vramLabel} · ${loadLabel}`;
+    }
+  }
+  if (el.unloadGpuBtn) {
+    el.unloadGpuBtn.disabled = !state.parlerLocalOnline || !state.parlerLoaded;
+  }
+  if (el.parlerDescriptionInput) {
+    el.parlerDescriptionInput.value = state.parlerDescription || '';
+  }
+  if (el.parlerPresets && el.parlerPresets.childElementCount === 0) {
+    for (const preset of PARLER_STYLE_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        const speaker = state.parlerSpeaker || 'Anjali';
+        const fullDesc = `${speaker}'s ${preset.text}`;
+        state.parlerDescription = fullDesc;
+        if (el.parlerDescriptionInput) el.parlerDescriptionInput.value = fullDesc;
+        savePrefs();
+      });
+      el.parlerPresets.appendChild(btn);
+    }
+  }
 }
 
 function syncActiveStyleChip() {
@@ -1719,6 +1831,65 @@ async function handleGenerate() {
     if (hf && hf.ready) return { text: 'HF Ready', cls: 'badge-ready' };
     return { text: model.badge, cls: 'badge-bridge' };
   }
+  if (model.id === 'indic-parler-local') {
+    if (!state.parlerLocalOnline) {
+      showAlert('Indic Parler-TTS Offline', 'Start local backend (start-local-backend.bat) on localhost:8010.');
+      return;
+    }
+    const endpoint = (el.localEndpointInput && el.localEndpointInput.value) || laptopDirect.DEFAULT_LOCAL_ENDPOINT;
+    const prepared = state.sanitizeForSpeech ? sanitizeTextForSpeech(text) : text;
+    const items =
+      Array.isArray(state.directedChunks) && state.directedChunks.length > 0
+        ? state.directedChunks
+        : chunkText(prepared, 380).map((t) => ({ text: t, emotion: 'calm', pauseAfterMs: 260 }));
+    const controller = new AbortController();
+    state.abortController = controller;
+    const blobs = [];
+    const pauses = [];
+    try {
+      for (let i = 0; i < items.length; i++) {
+        setGenerating(
+          true,
+          items.length > 1 ? `Indic Parler GPU ${i + 1}/${items.length}…` : 'Indic Parler GPU…'
+        );
+        const r = await laptopDirect.synthesizeIndicParler({
+          text: items[i].text,
+          speaker: state.parlerSpeaker,
+          description: state.parlerDescription,
+          style: items[i].tonePrompt || state.style,
+          endpoint,
+          signal: controller.signal
+        });
+        blobs.push(r.blob);
+        pauses.push(items[i].pauseAfterMs || 260);
+        if (state.directedChunks[i]) {
+          state.directedChunks[i].blob = r.blob;
+          state.directedChunks[i].status = 'done';
+          state.directedChunks[i].modelUsed = 'indic-parler-local';
+        }
+      }
+      const merged = await stitchAudioBlobs(blobs, pauses);
+      const url = loadAudioBlob(merged, true);
+      addHistoryEntry({
+        text: prepared,
+        modelName: `Indic Parler-TTS Local (${state.parlerSpeaker || 'Anjali'})`,
+        voice: state.parlerSpeaker || 'Anjali',
+        language: state.language,
+        blobUrl: url
+      });
+      renderDirectorPanel();
+      checkEdgeBackend();
+    } catch (err) {
+      if (err && err.name !== 'AbortError') {
+        showAlert('Indic Parler-TTS Local Error', err.message);
+      }
+    } finally {
+      state.abortController = null;
+      setGenerating(false);
+    }
+    return;
+  }
+
   if (model.id === 'edge-tts-local') {
       const endpoint = (el.localEndpointInput && el.localEndpointInput.value) || laptopDirect.DEFAULT_LOCAL_ENDPOINT;
       const prepared = state.sanitizeForSpeech ? sanitizeTextForSpeech(text) : text;
@@ -2085,9 +2256,13 @@ async function checkEdgeBackend() {
   // Skip localhost:8010 probe when hosted on HTTPS (e.g., Vercel production) to avoid noisy console errors
   if (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') {
     state.edgeLocalOnline = false;
+    state.parlerLocalOnline = false;
     state.edgeVoices = [];
     if (el.localStatusText) {
       el.localStatusText.textContent = 'Laptop Direct is available only when running locally.';
+    }
+    if (el.parlerGpuStatus) {
+      el.parlerGpuStatus.textContent = 'Laptop Local Only — run start-local-backend.bat on your PC.';
     }
     renderModels();
     return;
@@ -2096,6 +2271,16 @@ async function checkEdgeBackend() {
     (el.localEndpointInput && el.localEndpointInput.value) || laptopDirect.DEFAULT_LOCAL_ENDPOINT;
   const info = await laptopDirect.checkLocalServer(endpoint);
   state.edgeLocalOnline = Boolean(info.online);
+  const parlerInfo = info.engines && info.engines['indic-parler-tts'];
+  state.parlerLocalOnline = Boolean(info.online && parlerInfo && parlerInfo.ready);
+  state.parlerLoaded = Boolean(parlerInfo && parlerInfo.loaded);
+  state.parlerGpuName = info.gpuName || '';
+  state.parlerVramTotalMb = info.vramTotalMb || 0;
+  state.parlerVramAllocMb = info.vramAllocatedMb || 0;
+  if (parlerInfo && Array.isArray(parlerInfo.speakers) && parlerInfo.speakers.length > 0) {
+    state.parlerSpeakers = parlerInfo.speakers;
+  }
+
   if (state.edgeLocalOnline) {
     try {
       state.edgeVoices = await laptopDirect.getLocalVoices(endpoint);
@@ -2107,13 +2292,17 @@ async function checkEdgeBackend() {
       state.edgeVoices = [];
     }
     if (el.localStatusText) {
-      el.localStatusText.textContent = `Connected (${state.edgeVoices.length} voices ready).`;
+      el.localStatusText.textContent = `Connected (${state.edgeVoices.length} edge voices · GPU: ${state.parlerGpuName || 'CPU'}).`;
     }
   } else {
     state.edgeVoices = [];
     if (el.localStatusText) {
-      el.localStatusText.textContent = `Offline (${endpoint}). Run start-edge-backend.bat.`;
+      el.localStatusText.textContent = `Offline (${endpoint}). Run start-local-backend.bat.`;
     }
+  }
+  if (getSelectedModel().id === 'indic-parler-local') {
+    renderIndicParlerControls();
+    renderVoiceOptions();
   }
   renderModels();
   if (getSelectedModel().id === 'edge-tts-local') {
@@ -2265,6 +2454,31 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
         const doneCount = scenes.filter((c) => c.blob).length;
         if (el.autoPilotBtnLabel) {
           el.autoPilotBtnLabel.textContent = `Auto-Pilot ${i + 1}/${scenes.length}… (${doneCount} saved)`;
+        }
+
+        // Direct Indic Parler-TTS Local GPU path
+        if (getSelectedModel().id === 'indic-parler-local') {
+          if (!state.parlerLocalOnline) {
+            throw new Error('Indic Parler-TTS Local backend is offline. Run start-local-backend.bat.');
+          }
+          const parlerRes = await laptopDirect.synthesizeIndicParler({
+            text: scenes[i].text,
+            speaker: state.parlerSpeaker,
+            description: state.parlerDescription,
+            style: scenes[i].tonePrompt || state.style,
+            signal: controller.signal
+          });
+          scenes[i].blob = parlerRes.blob;
+          scenes[i].status = 'done';
+          scenes[i].modelUsed = 'indic-parler-local';
+          scenes[i].voiceFingerprint = {
+            engine: 'indic-parler-local',
+            model: 'indic-parler-tts',
+            voice: state.parlerSpeaker || 'Anjali'
+          };
+          renderDirectorPanel();
+          await saveJob({ scriptText: rawText, language: state.language, voiceFingerprint: scenes[i].voiceFingerprint, chunks: scenes });
+          break;
         }
 
         // Direct edge-tts Local path
@@ -2754,6 +2968,33 @@ function bindEvents() {
         return;
       }
 
+      // Indic Parler-TTS Local GPU
+      if (model.id === 'indic-parler-local') {
+        if (!state.parlerLocalOnline) {
+          showAlert('Indic Parler-TTS Offline', 'Start local backend (start-local-backend.bat) to preview.');
+          return;
+        }
+        const prevText = el.previewVoiceBtn.textContent;
+        el.previewVoiceBtn.textContent = '…';
+        el.previewVoiceBtn.disabled = true;
+        try {
+          const r = await laptopDirect.synthesizeIndicParler({
+            text: sampleText,
+            speaker: state.parlerSpeaker,
+            description: state.parlerDescription,
+            style: state.style
+          });
+          loadAudioBlob(r.blob, true);
+          checkEdgeBackend();
+        } catch (err) {
+          showAlert('Preview Failed', err.message);
+        } finally {
+          el.previewVoiceBtn.textContent = prevText;
+          el.previewVoiceBtn.disabled = false;
+        }
+        return;
+      }
+
       // edge-tts Local
       if (model.id === 'edge-tts-local') {
         if (!state.edgeLocalOnline) {
@@ -2982,6 +3223,9 @@ function bindEvents() {
       savePrefs();
     } else if (model.id === 'edge-tts-local') {
       state.edgeVoiceId = el.voiceSelect.value;
+    } else if (model.id === 'indic-parler-local') {
+      state.parlerSpeaker = el.voiceSelect.value;
+      savePrefs();
     } else if (model.id === 'groq-tts') {
       state.groqVoice = el.voiceSelect.value;
     } else if (model.engineType === 'kokoro-browser') {
@@ -3043,12 +3287,29 @@ function bindEvents() {
     }
   });
 
+  if (el.parlerDescriptionInput) {
+    el.parlerDescriptionInput.addEventListener('input', () => {
+      state.parlerDescription = el.parlerDescriptionInput.value;
+      savePrefs();
+    });
+  }
+
+  if (el.unloadGpuBtn) {
+    el.unloadGpuBtn.addEventListener('click', async () => {
+      const endpoint = (el.localEndpointInput && el.localEndpointInput.value) || laptopDirect.DEFAULT_LOCAL_ENDPOINT;
+      el.unloadGpuBtn.disabled = true;
+      try {
+        await laptopDirect.unloadLocalGpu(endpoint);
+        await checkEdgeBackend();
+      } catch (err) {
+        showAlert('Unload GPU Failed', err.message);
+      }
+    });
+  }
+
   el.checkLocalBtn.addEventListener('click', async () => {
     el.localStatusText.textContent = 'Pinging local server…';
-    const res = await laptopDirect.checkLocalServer(el.localEndpointInput.value);
-    el.localStatusText.textContent = res.online
-      ? `Connected to ${res.endpoint}.`
-      : `Offline (${res.endpoint} not reachable — Phase 2).`;
+    await checkEdgeBackend();
   });
 
   // Audio player events

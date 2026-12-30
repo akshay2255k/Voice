@@ -7,6 +7,6 @@ if not exist "local_backend\.venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-echo Starting VoxFlow edge-tts Local backend at http://localhost:8010 ...
-"local_backend\.venv\Scripts\python.exe" "local_backend\edge_server.py"
+echo Starting VoxFlow Unified Local TTS backend at http://localhost:8010 ...
+"local_backend\.venv\Scripts\python.exe" "local_backend\server.py"
 pause

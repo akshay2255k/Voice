@@ -338,30 +338,30 @@ export const MODELS = [
   {
     id: 'indic-parler-local',
     name: 'Indic Parler-TTS Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
+    subtitle: 'Local GPU · Offline',
+    engine: 'FastAPI localhost:8010',
     engineType: 'laptop-direct',
     languages: ['ml', 'en'],
-    languagesLabel: 'Malayalam & Indic',
-    badge: 'Phase 2 · Local',
+    languagesLabel: 'മലയാളം & Indic (Offline GPU)',
+    badge: 'Local GPU',
     badgeKind: 'phase2',
     status: 'phase2',
     phase: 2,
-    qualityRank: 84,
-    malayalamRank: 88,
-    speedRank: 70,
+    qualityRank: 88,
+    malayalamRank: 92,
+    speedRank: 74,
     cloningRank: 10,
     supportsCloning: false,
     supportsStyle: true,
     zeroInstall: false,
     readyNow: false,
-    description: 'Planned Phase 2 local slot for prompt-controlled Indic voices.'
+    description: '100% offline AI4Bharat Indic Parler-TTS on CUDA GPU with natural Malayalam speakers & voice style descriptions.'
   },
   {
     id: 'edge-tts-local',
     name: 'edge-tts Local',
     subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
+    engine: 'FastAPI localhost:8010',
     engineType: 'laptop-direct',
     languages: ['ml', 'en'],
     languagesLabel: 'EN & മലയാളം',
@@ -377,7 +377,7 @@ export const MODELS = [
     supportsStyle: false,
     zeroInstall: false,
     readyNow: false,
-    description: 'Planned Phase 2 lightweight neural wrapper via local FastAPI.'
+    description: 'Fast Microsoft Neural voices (Malayalam & English) via local FastAPI backend. 0 VRAM.'
   },
   {
     id: 'piper-local',
@@ -405,17 +405,19 @@ export const MODELS = [
 
 export function filterAndSortModels(
   models,
-  { filter = 'all', sort = 'quality', apiOnline = true, edgeLocalOnline = false } = {}
+  { filter = 'all', sort = 'quality', apiOnline = true, edgeLocalOnline = false, parlerLocalOnline = false } = {}
 ) {
   const filtered = models.filter((model) => {
     const isEdgeLive = model.id === 'edge-tts-local' && edgeLocalOnline;
+    const isParlerLive = model.id === 'indic-parler-local' && parlerLocalOnline;
+    const isLocalLive = isEdgeLive || isParlerLive;
     switch (filter) {
       case 'ready':
-        return isEdgeLive || (model.readyNow && (model.id !== 'gemini-tts' || apiOnline));
+        return isLocalLive || (model.readyNow && (model.id !== 'gemini-tts' || apiOnline));
       case 'malayalam':
         return model.languages.includes('ml');
       case 'zero-install':
-        return model.zeroInstall || isEdgeLive;
+        return model.zeroInstall || isLocalLive;
       case 'cloning':
         return model.supportsCloning;
       case 'phase2':
@@ -426,16 +428,16 @@ export function filterAndSortModels(
   });
 
   const sorted = [...filtered].sort((a, b) => {
-    const aEdgeLive = a.id === 'edge-tts-local' && edgeLocalOnline;
-    const bEdgeLive = b.id === 'edge-tts-local' && edgeLocalOnline;
+    const aLocalLive = (a.id === 'edge-tts-local' && edgeLocalOnline) || (a.id === 'indic-parler-local' && parlerLocalOnline);
+    const bLocalLive = (b.id === 'edge-tts-local' && edgeLocalOnline) || (b.id === 'indic-parler-local' && parlerLocalOnline);
 
     // Auto-demote offline Gemini when health check explicitly reports offline
     const aOfflinePenalty = a.id === 'gemini-tts' && !apiOnline ? -1000 : 0;
     const bOfflinePenalty = b.id === 'gemini-tts' && !apiOnline ? -1000 : 0;
 
-    // Promote live edge-tts Local alongside Phase 1 models
-    const aPhaseBoost = a.phase === 1 || aEdgeLive ? 50 : 0;
-    const bPhaseBoost = b.phase === 1 || bEdgeLive ? 50 : 0;
+    // Promote live local models alongside Phase 1 models
+    const aPhaseBoost = a.phase === 1 || aLocalLive ? 50 : 0;
+    const bPhaseBoost = b.phase === 1 || bLocalLive ? 50 : 0;
 
     if (sort === 'malayalam') {
       return (

@@ -67,6 +67,11 @@ export async function checkLocalServer(endpoint = DEFAULT_LOCAL_ENDPOINT) {
       engine: (data && data.engine) || 'local',
       voicesLoaded: (data && data.voicesLoaded) || 0,
       malayalamVoices: (data && data.malayalamVoices) || [],
+      cudaAvailable: Boolean(data && data.cudaAvailable),
+      gpuName: (data && data.gpuName) || null,
+      vramTotalMb: Number(data && data.vramTotalMb) || 0,
+      vramAllocatedMb: Number(data && data.vramAllocatedMb) || 0,
+      engines: (data && data.engines) || {},
       data
     };
   } catch (_) {
@@ -115,9 +120,61 @@ export async function synthesizeEdgeTts({
   };
 }
 
+export async function getParlerSpeakers(endpoint = DEFAULT_LOCAL_ENDPOINT) {
+  const cleanUrl = (endpoint || DEFAULT_LOCAL_ENDPOINT).trim().replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}/voices?engine=indic-parler`, { cache: 'no-store' });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  return Array.isArray(data && data.voices) ? data.voices : [];
+}
+
+export async function synthesizeIndicParler({
+  text,
+  speaker = 'Anjali',
+  description = '',
+  style = '',
+  endpoint = DEFAULT_LOCAL_ENDPOINT,
+  signal
+}) {
+  const cleanUrl = (endpoint || DEFAULT_LOCAL_ENDPOINT).trim().replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}/tts/indic-parler`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, speaker, description, style }),
+    signal
+  });
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error((errJson && (errJson.error || errJson.detail)) || `Indic Parler-TTS error (HTTP ${res.status})`);
+  }
+
+  const blob = await res.blob();
+  return {
+    blob,
+    spokenText: text,
+    activeModel: 'indic-parler-local',
+    voice: res.headers.get('X-TTS-Voice') || speaker,
+    device: res.headers.get('X-Device') || 'cuda',
+    genMs: Number(res.headers.get('X-Gen-Ms')) || 0,
+    vramMb: Number(res.headers.get('X-Vram-Mb')) || 0,
+    durationSec: Number(res.headers.get('X-Duration-Sec')) || 0
+  };
+}
+
+export async function unloadLocalGpu(endpoint = DEFAULT_LOCAL_ENDPOINT) {
+  const cleanUrl = (endpoint || DEFAULT_LOCAL_ENDPOINT).trim().replace(/\/+$/, '');
+  const res = await fetch(`${cleanUrl}/unload`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Unload failed (HTTP ${res.status})`);
+  return res.json();
+}
+
 export async function synthesizeLocal({ modelId, endpoint = DEFAULT_LOCAL_ENDPOINT, ...opts }) {
   if (modelId === 'edge-tts-local') {
     return synthesizeEdgeTts({ endpoint, ...opts });
+  }
+  if (modelId === 'indic-parler-local') {
+    return synthesizeIndicParler({ endpoint, ...opts });
   }
   const cleanUrl = (endpoint || DEFAULT_LOCAL_ENDPOINT).trim().replace(/\/+$/, '');
   throw new Error(
