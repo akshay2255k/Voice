@@ -23,14 +23,12 @@ import * as hfBridge from './engines/hfBridge.js';
 import * as browserSpeech from './engines/browserSpeech.js';
 import * as browserKokoro from './engines/browserKokoro.js';
 import * as onlineBridge from './engines/onlineBridge.js';
-import * as laptopDirect from './engines/laptopDirect.js';
 
 const HISTORY_KEY = 'voxflow_studio_history_v1';
 const BRIDGE_URLS_KEY = 'voxflow_studio_bridge_urls_v1';
 const EXTRA_KEYS_KEY = 'voxflow_studio_extra_keys_v1';
 const EXTRA_KEYS_MAP_KEY = 'voxflow_studio_extra_keys_by_provider_v1';
 const AUTO_FAILOVER_KEY = 'voxflow_studio_auto_failover_v1';
-const EDGE_FALLBACK_KEY = 'voxflow_studio_edge_fallback_v1';
 const PREFS_KEY = 'voxflow_studio_prefs_v1';
 
 const savedPrefs = loadJson(PREFS_KEY, {});
@@ -50,7 +48,6 @@ function savePrefs() {
     language: state.language,
     autoTransliterate: state.autoTransliterate,
     sanitizeForSpeech: state.sanitizeForSpeech,
-    fallbackToEdgeOn429: state.fallbackToEdgeOn429,
     style: state.style,
     elModelId: state.elModelId,
     elVoiceId: state.elVoiceId,
@@ -74,10 +71,6 @@ const state = {
   autoTransliterate: savedPrefs.autoTransliterate !== false,
   sanitizeForSpeech: savedPrefs.sanitizeForSpeech !== false,
   autoFailover: loadJson(AUTO_FAILOVER_KEY, true),
-  fallbackToEdgeOn429:
-    typeof savedPrefs.fallbackToEdgeOn429 === 'boolean'
-      ? savedPrefs.fallbackToEdgeOn429
-      : false,
   extraKeys: loadedKeysMap.gemini || [],
   extraKeysByProvider: {
     gemini: loadedKeysMap.gemini || [],
@@ -118,9 +111,6 @@ const state = {
   kokoroVoice: 'af_heart',
   directorBrain: savedPrefs.directorBrain || 'auto',
   browserVoiceURI: '',
-  edgeLocalOnline: false,
-  edgeVoices: [],
-  edgeVoiceId: '',
   refAudioBase64: '',
   refAudioMime: '',
   providers: {
@@ -230,7 +220,6 @@ const el = {
   alertTitle: document.getElementById('alertTitle'),
   alertMessage: document.getElementById('alertMessage'),
   resumeNowBtn: document.getElementById('resumeNowBtn'),
-  useEdgeInsteadBtn: document.getElementById('useEdgeInsteadBtn'),
   pauseDownloadBtn: document.getElementById('pauseDownloadBtn'),
   fallbackSpeechBtn: document.getElementById('fallbackSpeechBtn'),
   dismissAlertBtn: document.getElementById('dismissAlertBtn'),
@@ -275,7 +264,6 @@ const el = {
   kokoroStatusText: document.getElementById('kokoroStatusText'),
   kokoroProgressWrap: document.getElementById('kokoroProgressWrap'),
   kokoroProgressBar: document.getElementById('kokoroProgressBar'),
-  edgeFallbackToggle: document.getElementById('edgeFallbackToggle'),
   sanitizeToggle: document.getElementById('sanitizeToggle'),
   previewVoiceBtn: document.getElementById('previewVoiceBtn'),
   voiceSelect: document.getElementById('voiceSelect'),
@@ -298,11 +286,6 @@ const el = {
   refAudioInput: document.getElementById('refAudioInput'),
   refAudioName: document.getElementById('refAudioName'),
   refTextInput: document.getElementById('refTextInput'),
-
-  laptopSection: document.getElementById('laptopSection'),
-  localEndpointInput: document.getElementById('localEndpointInput'),
-  checkLocalBtn: document.getElementById('checkLocalBtn'),
-  localStatusText: document.getElementById('localStatusText'),
   activeModelSummary: document.getElementById('activeModelSummary'),
 
   audioEl: document.getElementById('audioEl'),
@@ -352,12 +335,11 @@ function getSelectedModel() {
   return MODELS.find((m) => m.id === state.selectedModelId) || MODELS[0];
 }
 
-function showAlert(title, message, { waiting = false, showEdge = false, showPause = false } = {}) {
+function showAlert(title, message, { waiting = false, showPause = false } = {}) {
   el.alertTitle.textContent = title;
   el.alertMessage.textContent = message;
   el.alertBanner.classList.toggle('is-waiting', waiting);
   if (el.resumeNowBtn) el.resumeNowBtn.classList.toggle('hidden', !waiting);
-  if (el.useEdgeInsteadBtn) el.useEdgeInsteadBtn.classList.toggle('hidden', !showEdge);
   if (el.pauseDownloadBtn) el.pauseDownloadBtn.classList.toggle('hidden', !showPause);
   // In Gemini mode, do NOT push Browser Native Speech as primary error action
   if (el.fallbackSpeechBtn) {
@@ -399,13 +381,6 @@ function getCurrentVoiceFingerprint() {
     if (hf && hf.ready) return { text: 'HF Ready', cls: 'badge-ready' };
     return { text: model.badge, cls: 'badge-bridge' };
   }
-  if (model.id === 'edge-tts-local') {
-    return {
-      engine: 'edge-tts-local',
-      model: 'edge-tts',
-      voice: state.edgeVoiceId || 'default'
-    };
-  }
   return {
     engine: model.engineType,
     model: model.id,
@@ -439,16 +414,12 @@ function formatVoiceLockLabel(fp) {
   if (fp.engine === 'gemini-tts') {
     return `Voice locked: ${fp.voice} (Gemini TTS · ${fp.model.replace(/^gemini-/, '')})`;
   }
-  if (fp.engine === 'edge-tts-local') {
-    return `Voice locked: ${fp.voice} (edge-tts Local)`;
-  }
   return `Voice locked: ${fp.voice} (${fp.engine})`;
 }
 
 function hideAlert() {
   el.alertBanner.classList.remove('is-waiting');
   if (el.resumeNowBtn) el.resumeNowBtn.classList.add('hidden');
-  if (el.useEdgeInsteadBtn) el.useEdgeInsteadBtn.classList.add('hidden');
   if (el.pauseDownloadBtn) el.pauseDownloadBtn.classList.add('hidden');
   el.alertBanner.classList.add('hidden');
 }
@@ -633,10 +604,6 @@ function getBadgeForModel(model) {
     if (hf && hf.ready) return { text: 'HF Ready', cls: 'badge-ready' };
     return { text: model.badge, cls: 'badge-bridge' };
   }
-  if (model.id === 'edge-tts-local') {
-    if (state.edgeLocalOnline) return { text: 'Local Ready', cls: 'badge-ready' };
-    return { text: 'Offline · :8010', cls: 'badge-phase2' };
-  }
   if (model.badgeKind === 'ready') return { text: model.badge, cls: 'badge-ready' };
   if (model.badgeKind === 'bridge') return { text: model.badge, cls: 'badge-bridge' };
   return { text: model.badge, cls: 'badge-phase2' };
@@ -646,8 +613,7 @@ function renderModels() {
   const list = filterAndSortModels(MODELS, {
     filter: state.filter,
     sort: state.sort,
-    apiOnline: state.apiHealth.ok || state.apiHealth.statusCode === null,
-    edgeLocalOnline: state.edgeLocalOnline
+    apiOnline: state.apiHealth.ok || state.apiHealth.statusCode === null
   });
 
   // Update quick dropdown
@@ -717,29 +683,6 @@ function renderVoiceOptions() {
       opt.value = v.voiceURI;
       opt.textContent = `${v.name} (${v.lang})`;
       if (v.voiceURI === state.browserVoiceURI) opt.selected = true;
-      el.voiceSelect.appendChild(opt);
-    }
-    return;
-  }
-
-  if (model.id === 'edge-tts-local') {
-    const voices = state.edgeVoices || [];
-    if (voices.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = state.edgeLocalOnline ? 'Default edge-tts voice' : 'Start localhost:8000 first';
-      el.voiceSelect.appendChild(opt);
-      return;
-    }
-    const preferred =
-      state.edgeVoiceId ||
-      (voices.find((v) => v.locale.startsWith(state.language === 'ml' ? 'ml-IN' : 'en-')) || voices[0]).id;
-    state.edgeVoiceId = preferred;
-    for (const v of voices) {
-      const opt = document.createElement('option');
-      opt.value = v.id;
-      opt.textContent = `${v.id} (${v.gender})`;
-      if (v.id === preferred) opt.selected = true;
       el.voiceSelect.appendChild(opt);
     }
     return;
@@ -847,10 +790,7 @@ function updateStyleModeHint() {
   if (!el.styleModeHint) return;
   const model = getSelectedModel();
   if (model.engineType !== 'gemini-proxy') {
-    el.styleModeHint.textContent =
-      model.id === 'edge-tts-local'
-        ? 'Style presets map to edge-tts rate & pitch prosody.'
-        : 'Delivery style presets apply to Gemini TTS & edge-tts Local.';
+    el.styleModeHint.textContent = 'Delivery style presets apply to Gemini TTS.';
     return;
   }
   const active = state.selectedGeminiModel || state.apiHealth.activeTtsModel || 'gemini-2.5-flash-preview-tts';
@@ -938,9 +878,6 @@ function renderInspector() {
     el.bridgeEndpointInput.value = state.bridgeUrls[model.id] || '';
     el.cloningSlot.classList.toggle('hidden', !model.supportsCloning);
   }
-
-  const isLocal = model.engineType === 'laptop-direct';
-  el.laptopSection.classList.toggle('hidden', !isLocal);
 
   renderVoiceOptions();
 
@@ -1150,8 +1087,7 @@ function renderProviderOverview() {
     `<span class="badge ${g.ready ? 'badge-ready' : 'badge-offline'}">Gemini: ${g.keyCount || 0} Key(s)</span>`,
     `<span class="badge ${elp.ok ? 'badge-ready' : (elp.configured ? 'badge-offline' : 'badge-phase2')}">ElevenLabs: ${elp.configured ? `${(elp.totalRemainingCredits || 0).toLocaleString()} cr` : 'Not Set'}</span>`,
     `<span class="badge ${gr.ready ? 'badge-ready' : 'badge-phase2'}">Groq: ${gr.ready ? 'Ready' : (gr.configured ? 'Configured' : 'Not Set')}</span>`,
-    `<span class="badge ${hf.ready ? 'badge-ready' : 'badge-phase2'}">Hugging Face: ${hf.ready ? `Ready (${escapeHtml(hf.username || 'ok')})` : 'Not Set'}</span>`,
-    `<span class="badge ${state.edgeLocalOnline ? 'badge-ready' : 'badge-phase2'}">edge-tts: ${state.edgeLocalOnline ? 'Online' : 'Offline'}</span>`
+    `<span class="badge ${hf.ready ? 'badge-ready' : 'badge-phase2'}">Hugging Face: ${hf.ready ? `Ready (${escapeHtml(hf.username || 'ok')})` : 'Not Set'}</span>`
   ];
   el.providerOverviewStrip.innerHTML = chips.join('');
 }
@@ -1612,7 +1548,7 @@ async function handleGenerate() {
     if (state.language === 'ml' && /[\u0D00-\u0D7F]/.test(text)) {
       showAlert(
         'Kokoro-82M is English-focused',
-        'For natural Malayalam speech, switch to Gemini TTS, IndicF5, or edge-tts Local.'
+        'For natural Malayalam speech, switch to Gemini TTS or IndicF5.'
       );
       return;
     }
@@ -1691,96 +1627,6 @@ async function handleGenerate() {
       showAlert(`${model.name} Bridge Notice`, `${err.message}${err.details ? ' ' + err.details : ''}${spaceHint}`);
     } finally {
       setGenerating(false);
-    }
-    return;
-  }
-
-  // Phase 2 Laptop Direct slot (edge-tts Local is LIVE!)
-  if (model.engineType === 'laptop-direct') {
-    if (model.id === 'elevenlabs-tts') {
-    if (state.elInfo.ok) {
-      return { text: 'ElevenLabs Ready', cls: 'badge-ready' };
-    }
-    if (state.elInfo.configured) {
-      return { text: 'Add Credits', cls: 'badge-offline' };
-    }
-    return { text: 'Add Key', cls: 'badge-phase2' };
-  }
-  if (model.id === 'groq-tts') {
-    const g = state.providers && state.providers.groq;
-    if (g && g.configured && Array.isArray(g.availableTtsModels) && g.availableTtsModels.length > 0) {
-      return { text: 'Groq Ready', cls: 'badge-ready' };
-    }
-    if (g && g.configured) return { text: 'Groq (No TTS)', cls: 'badge-bridge' };
-    return { text: 'No Groq Key', cls: 'badge-phase2' };
-  }
-  if (model.engineType === 'online-bridge') {
-    const hf = state.providers && state.providers.hf;
-    if (hf && hf.ready) return { text: 'HF Ready', cls: 'badge-ready' };
-    return { text: model.badge, cls: 'badge-bridge' };
-  }
-  if (model.id === 'edge-tts-local') {
-      const endpoint = (el.localEndpointInput && el.localEndpointInput.value) || laptopDirect.DEFAULT_LOCAL_ENDPOINT;
-      const prepared = state.sanitizeForSpeech ? sanitizeTextForSpeech(text) : text;
-      const items =
-        Array.isArray(state.directedChunks) && state.directedChunks.length > 0
-          ? state.directedChunks
-          : chunkText(prepared).map((t) => ({ text: t, emotion: 'calm', pauseAfterMs: 260 }));
-      const controller = new AbortController();
-      state.abortController = controller;
-      const blobs = [];
-      const pauses = [];
-      try {
-        for (let i = 0; i < items.length; i++) {
-          setGenerating(true, items.length > 1 ? `edge-tts ${i + 1}/${items.length}…` : 'edge-tts…');
-          const explicitStyle = (el.styleInput && el.styleInput.value.trim()) || state.style.trim();
-          const prosody = explicitStyle
-            ? laptopDirect.mapStyleToEdgeProsody(explicitStyle, state.speed)
-            : laptopDirect.mapEmotionToEdgeProsody(items[i].emotion, state.speed);
-          const r = await laptopDirect.synthesizeEdgeTts({
-            text: items[i].text,
-            voice: state.edgeVoiceId,
-            rate: prosody.rate,
-            pitch: prosody.pitch,
-            endpoint,
-            signal: controller.signal
-          });
-          blobs.push(r.blob);
-          pauses.push(items[i].pauseAfterMs || 260);
-          if (state.directedChunks[i]) {
-            state.directedChunks[i].blob = r.blob;
-            state.directedChunks[i].status = 'done';
-            state.directedChunks[i].modelUsed = 'edge-tts-local';
-          }
-        }
-        const merged = await stitchAudioBlobs(blobs, pauses);
-        const url = loadAudioBlob(merged, true);
-        addHistoryEntry({
-          text: prepared,
-          modelName: `edge-tts Local (${state.edgeVoiceId || 'default'})`,
-          voice: state.edgeVoiceId || 'ml-IN',
-          language: state.language,
-          blobUrl: url
-        });
-        renderDirectorPanel();
-      } catch (err) {
-        if (err && err.name !== 'AbortError') {
-          showAlert('edge-tts Local Error', `${err.message} — Make sure localhost:8000 is running (start-edge-backend.bat).`);
-        }
-      } finally {
-        state.abortController = null;
-        setGenerating(false);
-      }
-      return;
-    }
-
-    try {
-      await laptopDirect.synthesizeLocal({
-        modelId: model.id,
-        endpoint: el.localEndpointInput.value
-      });
-    } catch (err) {
-      showAlert('Phase 2 · Laptop Direct', err.message);
     }
     return;
   }
@@ -2081,47 +1927,6 @@ async function generateChunkWithResilience(chunkTextItem, requestBase, signal, o
   }
 }
 
-async function checkEdgeBackend() {
-  // Skip localhost:8010 probe when hosted on HTTPS (e.g., Vercel production) to avoid noisy console errors
-  if (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') {
-    state.edgeLocalOnline = false;
-    state.edgeVoices = [];
-    if (el.localStatusText) {
-      el.localStatusText.textContent = 'Laptop Direct is available only when running locally.';
-    }
-    renderModels();
-    return;
-  }
-  const endpoint =
-    (el.localEndpointInput && el.localEndpointInput.value) || laptopDirect.DEFAULT_LOCAL_ENDPOINT;
-  const info = await laptopDirect.checkLocalServer(endpoint);
-  state.edgeLocalOnline = Boolean(info.online);
-
-  if (state.edgeLocalOnline) {
-    try {
-      state.edgeVoices = await laptopDirect.getLocalVoices(endpoint);
-      if (!state.edgeVoiceId && state.edgeVoices.length > 0) {
-        const mlVoice = state.edgeVoices.find((v) => v.locale.startsWith('ml-IN'));
-        state.edgeVoiceId = mlVoice ? mlVoice.id : state.edgeVoices[0].id;
-      }
-    } catch (_) {
-      state.edgeVoices = [];
-    }
-    if (el.localStatusText) {
-      el.localStatusText.textContent = `Connected (${state.edgeVoices.length} voices ready).`;
-    }
-  } else {
-    state.edgeVoices = [];
-    if (el.localStatusText) {
-      el.localStatusText.textContent = `Offline (${endpoint}). Run start-edge-backend.bat.`;
-    }
-  }
-  renderModels();
-  if (getSelectedModel().id === 'edge-tts-local') {
-    renderVoiceOptions();
-  }
-}
-
 async function checkPendingRecovery() {
   const saved = await loadJob();
   if (!saved || !Array.isArray(saved.chunks) || saved.chunks.length === 0) return;
@@ -2162,7 +1967,6 @@ function waitForCooldownOrAction(waitSec, chunkIndex, totalChunks, savedCount, s
         `Waiting for quota reset — auto-resuming chunk ${chunkIndex + 1} of ${totalChunks} in ${remaining}s… (${savedCount} chunks saved)`,
         {
           waiting: true,
-          showEdge: state.edgeLocalOnline,
           showPause: savedCount > 0
         }
       );
@@ -2250,8 +2054,6 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
     });
 
     // 2. Execute persistent sequential queue (strict single voice/engine/model lock!)
-    let forceEdgeForRest = getSelectedModel().id === 'edge-tts-local';
-
     for (let i = 0; i < scenes.length; i++) {
       if (scenes[i].blob && fingerprintMatches(scenes[i].voiceFingerprint, currentFp)) {
         continue; // already saved in IndexedDB / memory with matching voice fingerprint
@@ -2266,25 +2068,6 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
         const doneCount = scenes.filter((c) => c.blob).length;
         if (el.autoPilotBtnLabel) {
           el.autoPilotBtnLabel.textContent = `Auto-Pilot ${i + 1}/${scenes.length}… (${doneCount} saved)`;
-        }
-
-        // Direct edge-tts Local path
-        if (forceEdgeForRest && state.edgeLocalOnline) {
-          const prosody = laptopDirect.mapEmotionToEdgeProsody(scenes[i].emotion, state.speed);
-          const edgeRes = await laptopDirect.synthesizeEdgeTts({
-            text: scenes[i].text,
-            voice: state.edgeVoiceId,
-            rate: prosody.rate,
-            pitch: prosody.pitch,
-            signal: controller.signal
-          });
-          scenes[i].blob = edgeRes.blob;
-          scenes[i].status = 'done';
-          scenes[i].modelUsed = 'edge-tts-local';
-          scenes[i].voiceFingerprint = { engine: 'edge-tts-local', model: 'edge-tts', voice: state.edgeVoiceId || 'default' };
-          renderDirectorPanel();
-          await saveJob({ scriptText: rawText, language: state.language, voiceFingerprint: scenes[i].voiceFingerprint, chunks: scenes });
-          break;
         }
 
         // Direct ElevenLabs Auto-Pilot path (strictly locked voice & model!)
@@ -2361,24 +2144,6 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
           if (err && err.name === 'AbortError') throw err;
 
           if (err.status === 429 || err.status === 503) {
-            // Instant automatic fallback to edge-tts Local ONLY if user enabled it
-            if (state.edgeLocalOnline && state.fallbackToEdgeOn429) {
-              const prosody = laptopDirect.mapEmotionToEdgeProsody(scenes[i].emotion, state.speed);
-              const edgeRes = await laptopDirect.synthesizeEdgeTts({
-                text: scenes[i].text,
-                voice: state.edgeVoiceId,
-                rate: prosody.rate,
-                pitch: prosody.pitch,
-                signal: controller.signal
-              });
-              scenes[i].blob = edgeRes.blob;
-              scenes[i].status = 'done';
-              scenes[i].modelUsed = 'edge-tts-local';
-              renderDirectorPanel();
-              await saveJob({ scriptText: rawText, language: state.language, chunks: scenes });
-              break;
-            }
-
             waitCycles += 1;
             if (waitCycles > maxWaitCycles) {
               // Keep auto-waiting cleanly on temporary 429 cooldowns until user pauses
@@ -2393,10 +2158,6 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
               savedCount,
               controller.signal
             );
-            if (action === 'use-edge' && state.edgeLocalOnline) {
-              forceEdgeForRest = true;
-              continue;
-            }
             if (action === 'pause') {
               throw Object.assign(new Error('Paused by user'), { name: 'AbortError' });
             }
@@ -2471,7 +2232,7 @@ async function runAutoPilot({ resumeExisting = false } = {}) {
       addHistoryEntry({
         text: rawText || 'Auto-Pilot narration',
         modelName: `Auto-Pilot (${doneScenes.length} scenes)`,
-        voice: forceEdgeForRest ? (state.edgeVoiceId || 'edge-tts') : state.voice,
+        voice: state.voice,
         language: state.language,
         blobUrl: url
       });
@@ -2755,32 +2516,6 @@ function bindEvents() {
         return;
       }
 
-      // edge-tts Local
-      if (model.id === 'edge-tts-local') {
-        if (!state.edgeLocalOnline) {
-          showAlert('edge-tts Offline', 'Start local backend (start-edge-backend.bat) to preview.');
-          return;
-        }
-        const prevText = el.previewVoiceBtn.textContent;
-        el.previewVoiceBtn.textContent = '…';
-        el.previewVoiceBtn.disabled = true;
-        try {
-          const r = await laptopDirect.synthesizeEdgeTts({
-            text: sampleText,
-            voice: state.edgeVoiceId,
-            rate: '+0%',
-            pitch: '+0Hz'
-          });
-          loadAudioBlob(r.blob, true);
-        } catch (err) {
-          showAlert('Preview Failed', err.message);
-        } finally {
-          el.previewVoiceBtn.textContent = prevText;
-          el.previewVoiceBtn.disabled = false;
-        }
-        return;
-      }
-
       // Groq TTS
       if (model.engineType === 'groq-proxy') {
         const prevText = el.previewVoiceBtn.textContent;
@@ -2823,7 +2558,7 @@ function bindEvents() {
       }
 
       if (model.engineType !== 'gemini-proxy') {
-        showAlert('Preview Unavailable', 'Select ElevenLabs, Gemini TTS, Groq TTS, Kokoro-82M, edge-tts Local, or Browser Native Speech to preview.');
+        showAlert('Preview Unavailable', 'Select ElevenLabs, Gemini TTS, Groq TTS, Kokoro-82M, or Browser Native Speech to preview.');
         return;
       }
 
@@ -2924,12 +2659,6 @@ function bindEvents() {
     });
   }
 
-  if (el.useEdgeInsteadBtn) {
-    el.useEdgeInsteadBtn.addEventListener('click', () => {
-      if (state.waitActionResolver) state.waitActionResolver('use-edge');
-    });
-  }
-
   if (el.pauseDownloadBtn) {
     el.pauseDownloadBtn.addEventListener('click', () => {
       if (state.waitActionResolver) state.waitActionResolver('pause');
@@ -2958,15 +2687,6 @@ function bindEvents() {
     });
   }
 
-  if (el.edgeFallbackToggle) {
-    el.edgeFallbackToggle.checked = Boolean(state.fallbackToEdgeOn429);
-    el.edgeFallbackToggle.addEventListener('change', () => {
-      state.fallbackToEdgeOn429 = el.edgeFallbackToggle.checked;
-      saveJson(EDGE_FALLBACK_KEY, state.fallbackToEdgeOn429);
-      savePrefs();
-    });
-  }
-
   if (el.directorBrainSelect) {
     el.directorBrainSelect.addEventListener('change', () => {
       state.directorBrain = el.directorBrainSelect.value;
@@ -2981,8 +2701,6 @@ function bindEvents() {
     } else if (model.id === 'elevenlabs-tts') {
       state.elVoiceId = el.voiceSelect.value;
       savePrefs();
-    } else if (model.id === 'edge-tts-local') {
-      state.edgeVoiceId = el.voiceSelect.value;
     } else if (model.id === 'groq-tts') {
       state.groqVoice = el.voiceSelect.value;
     } else if (model.engineType === 'kokoro-browser') {
@@ -3018,7 +2736,7 @@ function bindEvents() {
     el.pitchValue.textContent = state.pitch.toFixed(2);
   });
 
-  // Bridge & Phase 2
+  // Bridge settings
   el.bridgeEndpointInput.addEventListener('input', () => {
     const model = getSelectedModel();
     state.bridgeUrls[model.id] = el.bridgeEndpointInput.value.trim();
@@ -3042,11 +2760,6 @@ function bindEvents() {
       };
       reader.readAsDataURL(file);
     }
-  });
-
-  el.checkLocalBtn.addEventListener('click', async () => {
-    el.localStatusText.textContent = 'Pinging local server…';
-    await checkEdgeBackend();
   });
 
   // Audio player events
@@ -3422,5 +3135,4 @@ updateCounts();
 bindEvents();
 runHealthCheck();
 refreshElevenLabsInfo();
-checkEdgeBackend();
 checkPendingRecovery();

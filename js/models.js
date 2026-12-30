@@ -223,197 +223,35 @@ export const MODELS = [
     readyNow: true,
     description:
       'Always-available fallback powered by your browser and OS voices. Zero API keys, zero network latency.'
-  },
-  // Phase 2 — Laptop Direct slots (http://localhost:8000 FastAPI)
-  {
-    id: 'kokoro-local',
-    name: 'Kokoro-82M Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
-    engineType: 'laptop-direct',
-    languages: ['en'],
-    languagesLabel: 'English',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 90,
-    malayalamRank: 8,
-    speedRank: 92,
-    cloningRank: 0,
-    supportsCloning: false,
-    supportsStyle: false,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Planned Phase 2 local FastAPI slot with single-model auto load/unload.'
-  },
-  {
-    id: 'chatterbox-local',
-    name: 'Chatterbox Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
-    engineType: 'laptop-direct',
-    languages: ['en'],
-    languagesLabel: 'English (Expressive)',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 89,
-    malayalamRank: 8,
-    speedRank: 80,
-    cloningRank: 94,
-    supportsCloning: true,
-    supportsStyle: true,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Planned Phase 2 local slot for expressive emotion and voice cloning.'
-  },
-  {
-    id: 'f5-local',
-    name: 'F5-TTS Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
-    engineType: 'laptop-direct',
-    languages: ['en'],
-    languagesLabel: 'English',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 87,
-    malayalamRank: 8,
-    speedRank: 78,
-    cloningRank: 93,
-    supportsCloning: true,
-    supportsStyle: false,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Planned Phase 2 local slot for high-speed English voice cloning.'
-  },
-  {
-    id: 'xtts-local',
-    name: 'Coqui XTTS-v2 Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
-    engineType: 'laptop-direct',
-    languages: ['en'],
-    languagesLabel: 'Multilingual',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 82,
-    malayalamRank: 30,
-    speedRank: 65,
-    cloningRank: 91,
-    supportsCloning: true,
-    supportsStyle: false,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Planned Phase 2 local slot for multilingual cloning.'
-  },
-  {
-    id: 'indicf5-local',
-    name: 'IndicF5 Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
-    engineType: 'laptop-direct',
-    languages: ['ml', 'en'],
-    languagesLabel: 'Malayalam & Indic',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 93,
-    malayalamRank: 96,
-    speedRank: 72,
-    cloningRank: 96,
-    supportsCloning: true,
-    supportsStyle: false,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Planned Phase 2 local slot for offline Malayalam & Indic cloning.'
-  },
-  {
-    id: 'edge-tts-local',
-    name: 'edge-tts Local',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8010',
-    engineType: 'laptop-direct',
-    languages: ['ml', 'en'],
-    languagesLabel: 'EN & മലയാളം',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 78,
-    malayalamRank: 82,
-    speedRank: 95,
-    cloningRank: 0,
-    supportsCloning: false,
-    supportsStyle: false,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Fast Microsoft Neural voices (Malayalam & English) via local FastAPI backend. 0 VRAM.'
-  },
-  {
-    id: 'piper-local',
-    name: 'Piper TTS Offline',
-    subtitle: 'Laptop Direct',
-    engine: 'FastAPI localhost:8000',
-    engineType: 'laptop-direct',
-    languages: ['en'],
-    languagesLabel: 'English (Offline CPU)',
-    badge: 'Phase 2 · Local',
-    badgeKind: 'phase2',
-    status: 'phase2',
-    phase: 2,
-    qualityRank: 60,
-    malayalamRank: 20,
-    speedRank: 98,
-    cloningRank: 0,
-    supportsCloning: false,
-    supportsStyle: false,
-    zeroInstall: false,
-    readyNow: false,
-    description: 'Planned Phase 2 ultra-fast CPU offline fallback.'
   }
 ];
 
 export function filterAndSortModels(
   models,
-  { filter = 'all', sort = 'quality', apiOnline = true, edgeLocalOnline = false } = {}
+  { filter = 'all', sort = 'quality', apiOnline = true } = {}
 ) {
   const filtered = models.filter((model) => {
-    const isEdgeLive = model.id === 'edge-tts-local' && edgeLocalOnline;
     switch (filter) {
       case 'ready':
-        return isEdgeLive || (model.readyNow && (model.id !== 'gemini-tts' || apiOnline));
+        return model.readyNow && (model.id !== 'gemini-tts' || apiOnline);
       case 'malayalam':
         return model.languages.includes('ml');
       case 'zero-install':
-        return model.zeroInstall || isEdgeLive;
+        return model.zeroInstall;
       case 'cloning':
         return model.supportsCloning;
-      case 'phase2':
-        return model.phase === 2;
       default:
         return true;
     }
   });
 
   const sorted = [...filtered].sort((a, b) => {
-    const aEdgeLive = a.id === 'edge-tts-local' && edgeLocalOnline;
-    const bEdgeLive = b.id === 'edge-tts-local' && edgeLocalOnline;
-
     // Auto-demote offline Gemini when health check explicitly reports offline
     const aOfflinePenalty = a.id === 'gemini-tts' && !apiOnline ? -1000 : 0;
     const bOfflinePenalty = b.id === 'gemini-tts' && !apiOnline ? -1000 : 0;
 
-    // Promote live edge-tts Local alongside Phase 1 models
-    const aPhaseBoost = a.phase === 1 || aEdgeLive ? 50 : 0;
-    const bPhaseBoost = b.phase === 1 || bEdgeLive ? 50 : 0;
+    const aPhaseBoost = a.phase === 1 ? 50 : 0;
+    const bPhaseBoost = b.phase === 1 ? 50 : 0;
 
     if (sort === 'malayalam') {
       return (

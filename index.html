@@ -11,7 +11,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="./styles.css?v=20261230d" />
+  <link rel="stylesheet" href="./styles.css?v=20261230e" />
 </head>
 <body>
   <div class="bg-glow" aria-hidden="true"></div>
@@ -72,7 +72,6 @@
             <button type="button" class="pill" data-filter="malayalam">Malayalam</button>
             <button type="button" class="pill" data-filter="zero-install">Zero-Install</button>
             <button type="button" class="pill" data-filter="cloning">Voice Cloning</button>
-            <button type="button" class="pill" data-filter="phase2">Laptop (Phase 2)</button>
           </div>
 
           <div class="sort-controls">
@@ -101,9 +100,6 @@
           <div class="alert-actions">
             <button type="button" class="btn btn-white btn-sm hidden" id="resumeNowBtn">
               Resume Now
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm hidden" id="useEdgeInsteadBtn">
-              Use edge-tts Local Instead
             </button>
             <button type="button" class="btn btn-ghost btn-sm hidden" id="pauseDownloadBtn">
               Pause &amp; Download Saved Audio
@@ -387,15 +383,6 @@
             <option value="groq">Groq Only (Save Gemini Quota)</option>
             <option value="gemini">Gemini Only</option>
           </select>
-
-          <label class="toggle-row" id="edgeFallbackRow">
-            <span>
-              <strong>Allow fallback to edge-tts Local on 429</strong>
-              <small>OFF by default to prevent mixing voices mid-script</small>
-            </span>
-            <input type="checkbox" id="edgeFallbackToggle" />
-            <span class="switch" aria-hidden="true"></span>
-          </label>
         </div>
 
         <div class="inspector-section hidden" id="kokoroSection">
@@ -463,7 +450,7 @@
           <input type="range" id="pitchSlider" min="0.5" max="1.5" step="0.05" value="1" />
         </div>
 
-        <!-- Optional Bridge / Phase 2 Box -->
+        <!-- Optional Online Bridge Settings -->
         <div class="inspector-section hidden" id="bridgeSection">
           <h2 class="section-title" id="bridgeSectionTitle">Bridge Settings</h2>
           <p class="field-hint" id="bridgeSectionHint">
@@ -484,24 +471,6 @@
             <label class="field-label" for="refTextInput" style="margin-top:4px;">Reference Transcript (optional / IndicF5)</label>
             <input type="text" id="refTextInput" class="input" placeholder="Exact text spoken in the reference clip" />
           </div>
-        </div>
-
-        <div class="inspector-section hidden" id="laptopSection">
-          <h2 class="section-title">Laptop Direct (localhost:8010)</h2>
-          <p class="field-hint">
-            Lightweight local FastAPI backend powering edge-tts Local (Malayalam &amp; English neural voices).
-          </p>
-          <label class="field-label" for="localEndpointInput">Local Server URL</label>
-          <input
-            type="url"
-            id="localEndpointInput"
-            class="input"
-            value="http://localhost:8010"
-          />
-          <button type="button" class="btn btn-ghost btn-sm full-width" id="checkLocalBtn">
-            Ping Local Server
-          </button>
-          <p class="field-hint" id="localStatusText">Not connected.</p>
         </div>
 
         <div class="inspector-footer">
@@ -702,22 +671,13 @@
 
         <div class="phase-grid">
           <div class="phase-card">
-            <span class="badge badge-ready">Phase 1 · Active</span>
-            <h3>Cloud Proxy + Browser + Bridge</h3>
+            <span class="badge badge-ready">Active · Cloud &amp; Browser</span>
+            <h3>Zero-Install Studio</h3>
             <ul>
-              <li><strong>Gemini TTS Proxy:</strong> Zero-key UX via <code>/api/tts</code> (<code>AIza...</code> key in Vercel env vars).</li>
-              <li><strong>Manglish → Malayalam:</strong> Auto transliteration with graceful fallback.</li>
-              <li><strong>Browser Direct:</strong> Lazy Kokoro-82M slot &amp; instant Web Speech API fallback.</li>
-              <li><strong>Online Bridge:</strong> Configurable HF Spaces / Gradio URLs for IndicF5, F5-TTS, Chatterbox.</li>
-            </ul>
-          </div>
-          <div class="phase-card">
-            <span class="badge badge-phase2">Phase 2 · Planned</span>
-            <h3>Laptop Direct (<code>localhost:8000</code>)</h3>
-            <ul>
-              <li>Local FastAPI server serving open-source GPU/CPU models offline.</li>
-              <li><strong>Single-model auto load/unload:</strong> Swaps VRAM cleanly on request.</li>
-              <li>Ready slots: Kokoro-82M, Chatterbox, F5-TTS, XTTS-v2, IndicF5, Indic Parler-TTS, edge-tts, Piper.</li>
+              <li><strong>Cloud AI Proxies:</strong> ElevenLabs, Gemini TTS, and Groq Orpheus via Vercel serverless functions.</li>
+              <li><strong>Manglish → Malayalam:</strong> Auto transliteration &amp; AI Script Director.</li>
+              <li><strong>Browser Direct:</strong> Lazy Kokoro-82M WebGPU/WASM &amp; instant Web Speech API.</li>
+              <li><strong>Online Bridge:</strong> Hugging Face Spaces for IndicF5, F5-TTS, and Chatterbox.</li>
             </ul>
           </div>
         </div>
@@ -725,6 +685,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261230d"></script>
+  <script type="module" src="./js/app.js?v=20261230e"></script>
 </body>
 </html>
