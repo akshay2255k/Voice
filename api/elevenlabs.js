@@ -8,6 +8,12 @@ const {
 
 const EL_BASE = 'https://api.elevenlabs.io/v1';
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const ALLOWED_FORMATS = new Set([
+  'mp3_44100_128',
+  'mp3_44100_192',
+  'mp3_22050_32',
+  'pcm_24000'
+]);
 
 let cachedModels = null;
 let cachedModelsAt = 0;
@@ -20,7 +26,7 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-extra-elevenlabs-keys');
   res.setHeader(
     'Access-Control-Expose-Headers',
-    'X-Key-Slot, X-Key-Failovers, X-ElevenLabs-Model, X-Credits-Used-Estimate, X-Remaining-Credits, Retry-After, Content-Type'
+    'X-Key-Slot, X-Key-Failovers, X-ElevenLabs-Model, X-Credits-Used-Estimate, X-Overall-Credits, X-Remaining-Credits, X-Tags-Stripped, Retry-After, Content-Type'
   );
   res.setHeader('Cache-Control', 'no-store');
 }
@@ -52,7 +58,7 @@ function getCostFactorForModel(m) {
     return Number(m.model_rates.character_cost_multiplier);
   }
   const id = String((m && m.model_id) || m || '').toLowerCase();
-  if (id.includes('flash') || id.includes('turbo')) return 0.5;
+  if (id.includes('flash') || id.includes('turbo') || id.includes('conversational')) return 0.5;
   return 1.0;
 }
 
@@ -63,6 +69,42 @@ function isMalayalamCapable(m) {
   }
   const id = String((m && m.model_id) || '').toLowerCase();
   return id.includes('v3') || id.includes('v4') || id.includes('multilingual');
+}
+
+function supportsAudioTagsForId(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  return id.includes('eleven_v4') || id.includes('eleven_v3');
+}
+
+function wrapPcmToWav(pcmBuffer, sampleRate = 24000) {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+function stripInlineAudioTags(text) {
+  return String(text || '')
+    .replace(/\[(?:excited|warm|curious|serious|dramatic|whispers|whisper|laughs|laugh|sighs|sigh|pause|calm|confident|playful|sad|happy|expressive|gasp|chuckles)\]/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function snapV3Stability(val) {
+  if (val < 0.25) return 0.0;
+  if (val > 0.75) return 1.0;
+  return 0.5;
 }
 
 async function fetchSubscription(entry) {
@@ -81,7 +123,7 @@ async function fetchSubscription(entry) {
         entry.state.status = 'invalid';
         entry.state.statusReason = (d && d.detail && (d.detail.message || d.detail)) || `HTTP ${r.status}`;
       }
-      return { ok: false, status: r.status, error: (d && d.detail && (d.detail.message || d.detail)) || `HTTP ${r.status}` };
+      return { ok: false, status: r.status };
     }
     const used = Number(d && d.character_count) || 0;
     const limit = Number(d && d.character_limit) || 0;
@@ -111,17 +153,32 @@ async function fetchModels(apiKey) {
   const arr = Array.isArray(raw) ? raw : [];
   const mapped = arr
     .filter((m) => m && m.can_do_text_to_speech !== false && m.model_id)
-    .map((m) => ({
-      modelId: m.model_id,
-      name: m.name || m.model_id,
-      costFactor: getCostFactorForModel(m),
-      supportsMalayalam: isMalayalamCapable(m),
-      maxChars: m.maximum_text_length_per_request || 5000,
-      languagesCount: Array.isArray(m.languages) ? m.languages.length : 0
-    }));
+    .map((m) => {
+      const id = m.model_id;
+      return {
+        modelId: id,
+        name: m.name || id,
+        description: m.description || '',
+        costFactor: getCostFactorForModel(m),
+        supportsMalayalam: isMalayalamCapable(m),
+        supportsAudioTags: supportsAudioTagsForId(id),
+        supportsStyle: Boolean(m.can_use_style),
+        supportsSpeakerBoost: Boolean(m.can_use_speaker_boost),
+        supportsLanguageCode: id.includes('flash') || id.includes('turbo') || id.includes('v3') || id.includes('v4'),
+        maxCharsPerRequest: m.maximum_text_length_per_request || 5000,
+        languagesCount: Array.isArray(m.languages) ? m.languages.length : 0
+      };
+    });
 
-  // Prioritize Malayalam-capable & lower-cost models clearly
-  const order = ['eleven_v4_turbo', 'eleven_v4', 'eleven_v3', 'eleven_flash_v2_5', 'eleven_multilingual_v2', 'eleven_turbo_v2_5'];
+  const order = [
+    'eleven_v4_turbo',
+    'eleven_v4',
+    'eleven_v3',
+    'eleven_v3_conversational',
+    'eleven_multilingual_v2',
+    'eleven_flash_v2_5',
+    'eleven_turbo_v2_5'
+  ];
   mapped.sort((a, b) => {
     const ai = order.indexOf(a.modelId);
     const bi = order.indexOf(b.modelId);
@@ -146,13 +203,21 @@ async function fetchVoices(apiKey) {
   if (!r.ok) return [];
   const data = await r.json().catch(() => null);
   const raw = Array.isArray(data && data.voices) ? data.voices : [];
-  const mapped = raw.map((v) => ({
-    voiceId: v.voice_id,
-    name: v.name,
-    category: v.category || 'premade',
-    labels: v.labels || {},
-    previewUrl: v.preview_url || null
-  }));
+  const mapped = raw.map((v) => {
+    const labels = v.labels || {};
+    return {
+      voiceId: v.voice_id,
+      name: v.name,
+      category: v.category || 'premade',
+      accent: labels.accent || '',
+      gender: labels.gender || '',
+      age: labels.age || '',
+      useCase: labels.use_case || '',
+      description: v.description || labels.description || '',
+      previewUrl: v.preview_url || null,
+      labels
+    };
+  });
   cachedVoices = mapped;
   cachedVoicesAt = Date.now();
   return mapped;
@@ -169,6 +234,8 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({
         ok: false,
         configured: false,
+        totalCharacterLimit: 0,
+        totalCharacterCount: 0,
         totalRemainingCredits: 0,
         keyPool: [],
         models: [],
@@ -186,21 +253,23 @@ module.exports = async function handler(req, res) {
     ]);
 
     const summary = getProviderSummary('elevenlabs', req, { includeExtra: true });
-    const totalRemainingCredits = summary.reduce(
-      (sum, k) => sum + (k.status !== 'invalid' && k.quota ? Number(k.quota.remaining) || 0 : 0),
-      0
-    );
+    const validKeys = summary.filter((k) => k.status !== 'invalid' && k.quota);
+    const totalCharacterLimit = validKeys.reduce((s, k) => s + (Number(k.quota.limit) || 0), 0);
+    const totalCharacterCount = validKeys.reduce((s, k) => s + (Number(k.quota.used) || 0), 0);
+    const totalRemainingCredits = validKeys.reduce((s, k) => s + (Number(k.quota.remaining) || 0), 0);
     const anyReady = summary.some((k) => k.status === 'ready');
 
     return res.status(200).json({
       ok: anyReady,
       configured: true,
+      totalCharacterLimit,
+      totalCharacterCount,
       totalRemainingCredits,
       keyPool: summary,
       models,
       voices,
       message: anyReady
-        ? `ElevenLabs ready · ${totalRemainingCredits.toLocaleString()} credits remaining across ${summary.length} key(s).`
+        ? `ElevenLabs ready · ${totalRemainingCredits.toLocaleString()} / ${totalCharacterLimit.toLocaleString()} credits left.`
         : 'ElevenLabs keys are invalid or exhausted.'
     });
   }
@@ -216,30 +285,69 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: 'Invalid JSON body.', code: 'INVALID_JSON' });
   }
 
-  const text = typeof body.text === 'string' ? body.text.trim() : '';
-  if (!text) return res.status(400).json({ error: 'Text is required.', code: 'EMPTY_TEXT' });
+  const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!rawText) return res.status(400).json({ error: 'Text is required.', code: 'EMPTY_TEXT' });
 
   const modelId = typeof body.modelId === 'string' && body.modelId.trim()
     ? body.modelId.trim()
-    : 'eleven_flash_v2_5';
+    : 'eleven_v4_turbo';
   const voiceId = typeof body.voiceId === 'string' && body.voiceId.trim()
     ? body.voiceId.trim()
-    : 'JBFqnCBsd6RMkjVDRZzb'; // George (default premade)
+    : 'JBFqnCBsd6RMkjVDRZzb';
 
+  const supportsTags = supportsAudioTagsForId(modelId);
+  const textToSpeak = supportsTags ? rawText : stripInlineAudioTags(rawText);
+  const tagsStripped = !supportsTags && textToSpeak !== rawText;
+
+  const outputFormat = ALLOWED_FORMATS.has(body.outputFormat) ? body.outputFormat : 'mp3_44100_128';
   const costFactor = getCostFactorForModel({ model_id: modelId });
-  const estimatedCredits = Math.max(1, Math.ceil(text.length * costFactor));
+  const estimatedCredits = Math.max(1, Math.ceil(textToSpeak.length * costFactor));
   const autoFailover = body.autoFailover !== false;
 
-  const voiceSettings = {
-    stability: Number.isFinite(Number(body.stability)) ? Math.max(0, Math.min(1, Number(body.stability))) : 0.5,
-    similarity_boost: Number.isFinite(Number(body.similarityBoost)) ? Math.max(0, Math.min(1, Number(body.similarityBoost))) : 0.75
+  const isV3 = modelId.includes('eleven_v3');
+  const rawStability = Number.isFinite(Number(body.stability))
+    ? Math.max(0, Math.min(1, Number(body.stability)))
+    : 0.5;
+  const stability = isV3 ? snapV3Stability(rawStability) : rawStability;
+  const similarityBoost = Number.isFinite(Number(body.similarityBoost))
+    ? Math.max(0, Math.min(1, Number(body.similarityBoost)))
+    : 0.75;
+
+  const baseSettings = { stability, similarity_boost: similarityBoost };
+  const fullSettings = { ...baseSettings };
+
+  const rawStyle = Number(body.styleExaggeration ?? body.style);
+  if (Number.isFinite(rawStyle) && rawStyle > 0) {
+    fullSettings.style = Math.max(0, Math.min(1, rawStyle));
+  }
+  if (typeof body.useSpeakerBoost === 'boolean') {
+    fullSettings.use_speaker_boost = body.useSpeakerBoost;
+  }
+  const rawSpeed = Number(body.speed);
+  if (Number.isFinite(rawSpeed) && rawSpeed >= 0.7 && rawSpeed <= 1.2 && Math.abs(rawSpeed - 1) > 0.01) {
+    fullSettings.speed = rawSpeed;
+  }
+
+  const buildPayload = (useMinimal = false) => {
+    const p = {
+      text: textToSpeak,
+      model_id: modelId,
+      voice_settings: useMinimal ? baseSettings : fullSettings
+    };
+    if (!useMinimal) {
+      if (typeof body.languageCode === 'string' && body.languageCode.trim() && body.languageCode !== 'auto') {
+        p.language_code = body.languageCode.trim();
+      }
+      if (['auto', 'on', 'off'].includes(body.applyTextNormalization)) {
+        p.apply_text_normalization = body.applyTextNormalization;
+      }
+      const parsedSeed = Number(body.seed);
+      if (body.seed !== '' && body.seed !== null && body.seed !== undefined && Number.isInteger(parsedSeed) && parsedSeed >= 0) {
+        p.seed = parsedSeed;
+      }
+    }
+    return p;
   };
-  if (Number.isFinite(Number(body.style))) {
-    voiceSettings.style = Math.max(0, Math.min(1, Number(body.style)));
-  }
-  if (Number.isFinite(Number(body.speed))) {
-    voiceSettings.speed = Math.max(0.7, Math.min(1.2, Number(body.speed)));
-  }
 
   const outcome = await runWithProviderPool(
     'elevenlabs',
@@ -248,20 +356,24 @@ module.exports = async function handler(req, res) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 50000);
       try {
-        const url = `${EL_BASE}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`;
-        const elRes = await fetch(url, {
+        const url = `${EL_BASE}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${encodeURIComponent(outputFormat)}`;
+        let elRes = await fetch(url, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'xi-api-key': key
-          },
-          body: JSON.stringify({
-            text,
-            model_id: modelId,
-            voice_settings: voiceSettings
-          }),
+          headers: { 'Content-Type': 'application/json', 'xi-api-key': key },
+          body: JSON.stringify(buildPayload(false)),
           signal: controller.signal
         });
+
+        // Graceful fallback retry if an optional parameter is unsupported by this specific model
+        if (elRes.status === 400) {
+          elRes = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'xi-api-key': key },
+            body: JSON.stringify(buildPayload(true)),
+            signal: controller.signal
+          });
+        }
+
         clearTimeout(timer);
 
         if (!elRes.ok) {
@@ -277,8 +389,12 @@ module.exports = async function handler(req, res) {
           };
         }
 
-        const audioBuf = Buffer.from(await elRes.arrayBuffer());
-        // Deduct estimated credits from in-memory quota immediately
+        const rawBuf = Buffer.from(await elRes.arrayBuffer());
+        const finalBuf = outputFormat === 'pcm_24000' ? wrapPcmToWav(rawBuf, 24000) : rawBuf;
+        const contentType = outputFormat === 'pcm_24000'
+          ? 'audio/wav'
+          : (elRes.headers.get('content-type') || 'audio/mpeg');
+
         if (state.quota && Number.isFinite(state.quota.remaining)) {
           state.quota.used += estimatedCredits;
           state.quota.remaining = Math.max(0, state.quota.remaining - estimatedCredits);
@@ -287,12 +403,14 @@ module.exports = async function handler(req, res) {
             state.statusReason = '0 credits remaining';
           }
         }
+
         return {
           ok: true,
           status: 200,
-          audioBuf,
+          audioBuf: finalBuf,
+          overallCredits: state.quota ? state.quota.limit : null,
           remainingCredits: state.quota ? state.quota.remaining : null,
-          contentType: elRes.headers.get('content-type') || 'audio/mpeg'
+          contentType
         };
       } catch (err) {
         clearTimeout(timer);
@@ -311,6 +429,9 @@ module.exports = async function handler(req, res) {
   res.setHeader('X-Key-Failovers', String((outcome && outcome.failovers) || 0));
   res.setHeader('X-ElevenLabs-Model', modelId);
   res.setHeader('X-Credits-Used-Estimate', String(estimatedCredits));
+  if (tagsStripped) {
+    res.setHeader('X-Tags-Stripped', 'true');
+  }
 
   if (!outcome || !outcome.ok) {
     const status = (outcome && outcome.status) || 502;
@@ -326,6 +447,9 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  if (Number.isFinite(outcome.overallCredits)) {
+    res.setHeader('X-Overall-Credits', String(outcome.overallCredits));
+  }
   if (Number.isFinite(outcome.remainingCredits)) {
     res.setHeader('X-Remaining-Credits', String(outcome.remainingCredits));
   }

@@ -25,10 +25,16 @@ export async function synthesizeElevenLabs(
   {
     text,
     voiceId,
-    modelId = 'eleven_flash_v2_5',
+    modelId = 'eleven_v4_turbo',
     stability = 0.5,
     similarityBoost = 0.75,
+    styleExaggeration = 0,
+    useSpeakerBoost = true,
     speed = 1,
+    outputFormat = 'mp3_44100_128',
+    languageCode = 'auto',
+    applyTextNormalization = 'auto',
+    seed = '',
     autoFailover = true,
     extraKeys = []
   },
@@ -46,7 +52,13 @@ export async function synthesizeElevenLabs(
       modelId,
       stability,
       similarityBoost,
+      styleExaggeration,
+      useSpeakerBoost,
       speed,
+      outputFormat,
+      languageCode,
+      applyTextNormalization,
+      seed,
       autoFailover
     }),
     signal

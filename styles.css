@@ -1216,6 +1216,57 @@ input[type='range'] {
   color: var(--amber);
 }
 
+.audio-tags-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.chip-accent {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: var(--emerald);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.tag-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.credit-meter-wrap {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.credit-progress {
+  height: 5px;
+}
+
+.progress-fill.is-amber {
+  background: var(--amber);
+}
+
+.progress-fill.is-rose {
+  background: var(--rose);
+}
+
+.el-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.el-custom-voice {
+  margin-top: 2px;
+}
+
 .estimator-bar {
   display: flex;
   align-items: center;

@@ -493,6 +493,131 @@ async function analyzeBatch(req, batchText, opts, modelCandidates, brain = 'auto
   return lastOutcome;
 }
 
+function stripTagsForVerify(s) {
+  return String(s || '')
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildAutoTagPrompt(text, styleHint = '') {
+  return [
+    'Insert expressive inline audio tags into the following narration script for Text-to-Speech.',
+    'Allowed tags ONLY: [excited], [warm], [curious], [serious], [dramatic], [whispers], [laughs], [sighs], [pause], [calm].',
+    'CRITICAL RULES:',
+    '- DO NOT translate, rewrite, remove, reorder, or alter ANY single Malayalam or English word, number, or punctuation mark.',
+    '- ONLY insert short [tag] markers right before natural emotional shifts or sentence openings.',
+    styleHint ? `- Overall delivery vibe hint: ${styleHint}` : '',
+    '- Output ONLY the tagged script text with zero markdown fences, quotes, or commentary.',
+    '',
+    'SCRIPT:',
+    text
+  ].filter(Boolean).join('\n');
+}
+
+function deterministicAutoTag(text) {
+  const sentences = text.split(/(?<=[.?!।])\s+/u);
+  return sentences
+    .map((s, idx) => {
+      const t = s.trim();
+      if (!t) return '';
+      if (t.includes('?')) return `[curious] ${t}`;
+      if (t.includes('!')) return `[excited] ${t}`;
+      if (idx === 0) return `[warm] ${t}`;
+      return t;
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
+async function handleAutoTag(req, res, body) {
+  const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!rawText) {
+    return sendError(res, 400, 'EMPTY_TEXT', 'Script text is required for auto-tagging.');
+  }
+  const prompt = buildAutoTagPrompt(rawText, body.style || '');
+  const brain = ['auto', 'groq', 'gemini'].includes(body.brain) ? body.brain : 'auto';
+  const origNorm = stripTagsForVerify(rawText);
+
+  // Try Groq first (0 ElevenLabs & 0 Gemini credits!)
+  if (brain === 'groq' || (brain === 'auto' && getGroqKey())) {
+    const gr = await groqChatCompletion({
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.1,
+      timeoutMs: 25000
+    });
+    if (gr.ok && gr.text) {
+      const cleaned = gr.text.replace(/^```[\w-]*\s*|\s*```$/g, '').trim();
+      if (stripTagsForVerify(cleaned) === origNorm) {
+        return res.status(200).json({
+          ok: true,
+          provider: 'groq',
+          model: gr.model,
+          taggedText: cleaned,
+          verbatimVerified: true
+        });
+      }
+      // Graceful verbatim fallback if LLM altered any word
+      return res.status(200).json({
+        ok: true,
+        provider: 'groq-safe-fallback',
+        model: gr.model,
+        taggedText: deterministicAutoTag(rawText),
+        verbatimVerified: true
+      });
+    }
+  }
+
+  // Fallback to Gemini text model
+  const configuredModel = (process.env.GEMINI_TEXT_MODEL || DEFAULT_TEXT_MODEL).trim();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(configuredModel)}:generateContent`;
+  const gOut = await runWithKeyPool(req, async ({ key }) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.1 }
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      const d = await r.json().catch(() => null);
+      if (!r.ok) return { ok: false, status: r.status, errorMessage: (d && d.error && d.error.message) || `HTTP ${r.status}` };
+      const parts = (d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+      const text = parts.filter((p) => p && p.thought !== true && typeof p.text === 'string').map((p) => p.text).join('').trim();
+      return { ok: true, status: 200, text };
+    } catch (e) {
+      clearTimeout(timer);
+      return { ok: false, status: 502, errorMessage: e.message };
+    }
+  }, { modelId: configuredModel });
+
+  if (gOut && gOut.ok && gOut.text) {
+    const cleaned = gOut.text.replace(/^```[\w-]*\s*|\s*```$/g, '').trim();
+    if (stripTagsForVerify(cleaned) === origNorm) {
+      return res.status(200).json({
+        ok: true,
+        provider: 'gemini',
+        model: configuredModel,
+        taggedText: cleaned,
+        verbatimVerified: true
+      });
+    }
+  }
+
+  return res.status(200).json({
+    ok: true,
+    provider: 'local-safe-fallback',
+    model: 'deterministic',
+    taggedText: deterministicAutoTag(rawText),
+    verbatimVerified: true
+  });
+}
+
 module.exports = async function handler(req, res) {
   setCorsHeaders(res);
 
@@ -509,6 +634,10 @@ module.exports = async function handler(req, res) {
     body = await readJsonBody(req);
   } catch (_) {
     return sendError(res, 400, 'INVALID_JSON', 'Request body must be valid JSON.');
+  }
+
+  if (body && body.action === 'auto-tag') {
+    return handleAutoTag(req, res, body);
   }
 
   const rawText = typeof body.text === 'string' ? body.text.trim() : '';

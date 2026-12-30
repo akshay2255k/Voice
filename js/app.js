@@ -51,7 +51,18 @@ function savePrefs() {
     autoTransliterate: state.autoTransliterate,
     sanitizeForSpeech: state.sanitizeForSpeech,
     fallbackToEdgeOn429: state.fallbackToEdgeOn429,
-    style: state.style
+    style: state.style,
+    elModelId: state.elModelId,
+    elVoiceId: state.elVoiceId,
+    elCustomVoiceId: state.elCustomVoiceId,
+    elStability: state.elStability,
+    elSimilarity: state.elSimilarity,
+    elStyle: state.elStyle,
+    elSpeed: state.elSpeed,
+    elSpeakerBoost: state.elSpeakerBoost,
+    elOutputFormat: state.elOutputFormat,
+    elLanguageCode: state.elLanguageCode,
+    elNorm: state.elNorm
   });
 }
 
@@ -78,14 +89,29 @@ const state = {
   elInfo: {
     configured: false,
     ok: false,
+    totalCharacterLimit: 0,
+    totalCharacterCount: 0,
     totalRemainingCredits: 0,
     keyPool: [],
     models: [],
     voices: []
   },
-  elModelId: typeof savedPrefs.elModelId === 'string' && savedPrefs.elModelId ? savedPrefs.elModelId : 'eleven_flash_v2_5',
+  elModelId: typeof savedPrefs.elModelId === 'string' && savedPrefs.elModelId ? savedPrefs.elModelId : 'eleven_v4_turbo',
   elVoiceId: typeof savedPrefs.elVoiceId === 'string' ? savedPrefs.elVoiceId : '',
+  elCustomVoiceId: typeof savedPrefs.elCustomVoiceId === 'string' ? savedPrefs.elCustomVoiceId : '',
+  elVoiceSearch: '',
   elStability: Number.isFinite(Number(savedPrefs.elStability)) ? Number(savedPrefs.elStability) : 0.5,
+  elSimilarity: Number.isFinite(Number(savedPrefs.elSimilarity)) ? Number(savedPrefs.elSimilarity) : 0.75,
+  elStyle: Number.isFinite(Number(savedPrefs.elStyle)) ? Number(savedPrefs.elStyle) : 0,
+  elSpeed: Number.isFinite(Number(savedPrefs.elSpeed)) ? Number(savedPrefs.elSpeed) : 1,
+  elSpeakerBoost: savedPrefs.elSpeakerBoost !== false,
+  elOutputFormat: typeof savedPrefs.elOutputFormat === 'string' ? savedPrefs.elOutputFormat : 'mp3_44100_128',
+  elLanguageCode: typeof savedPrefs.elLanguageCode === 'string' ? savedPrefs.elLanguageCode : 'auto',
+  elNorm: typeof savedPrefs.elNorm === 'string' ? savedPrefs.elNorm : 'auto',
+  elSeed: '',
+  lastUntaggedText: null,
+  sessionChars: 0,
+  sessionCalls: 0,
   selectedGeminiModel: typeof savedPrefs.selectedGeminiModel === 'string' ? savedPrefs.selectedGeminiModel : '',
   voice: typeof savedPrefs.voice === 'string' && savedPrefs.voice ? savedPrefs.voice : 'Kore',
   groqVoice: 'diana',
@@ -151,14 +177,36 @@ const el = {
   providerOverviewStrip: document.getElementById('providerOverviewStrip'),
   extraKeyInput: document.getElementById('extraKeyInput'),
   estimatorBar: document.getElementById('estimatorBar'),
+  estOverall: document.getElementById('estOverall'),
+  estUsed: document.getElementById('estUsed'),
   estRemaining: document.getElementById('estRemaining'),
   estCost: document.getElementById('estCost'),
+  estProgressFill: document.getElementById('estProgressFill'),
   estAddKeyBtn: document.getElementById('estAddKeyBtn'),
   estSwitchHalfBtn: document.getElementById('estSwitchHalfBtn'),
+  autoTagBtn: document.getElementById('autoTagBtn'),
+  undoTagsBtn: document.getElementById('undoTagsBtn'),
+  clearTagsBtn: document.getElementById('clearTagsBtn'),
+  audioTagsBar: document.getElementById('audioTagsBar'),
+  audioTagModelNote: document.getElementById('audioTagModelNote'),
   elevenlabsSection: document.getElementById('elevenlabsSection'),
   elModelSelect: document.getElementById('elModelSelect'),
+  elVoiceSearch: document.getElementById('elVoiceSearch'),
+  elCustomVoiceId: document.getElementById('elCustomVoiceId'),
+  elResetDefaultsBtn: document.getElementById('elResetDefaultsBtn'),
   elStabilitySlider: document.getElementById('elStabilitySlider'),
   elStabilityValue: document.getElementById('elStabilityValue'),
+  elSimilaritySlider: document.getElementById('elSimilaritySlider'),
+  elSimilarityValue: document.getElementById('elSimilarityValue'),
+  elStyleSlider: document.getElementById('elStyleSlider'),
+  elStyleValue: document.getElementById('elStyleValue'),
+  elSpeedSlider: document.getElementById('elSpeedSlider'),
+  elSpeedValue: document.getElementById('elSpeedValue'),
+  elSpeakerBoostToggle: document.getElementById('elSpeakerBoostToggle'),
+  elFormatSelect: document.getElementById('elFormatSelect'),
+  elLanguageSelect: document.getElementById('elLanguageSelect'),
+  elNormSelect: document.getElementById('elNormSelect'),
+  elSeedInput: document.getElementById('elSeedInput'),
   elCreditsHint: document.getElementById('elCreditsHint'),
   addExtraKeyBtn: document.getElementById('addExtraKeyBtn'),
   extraKeysList: document.getElementById('extraKeysList'),
@@ -432,9 +480,14 @@ function updateEstimatorAndLock() {
   const raw = el.scriptInput ? el.scriptInput.value : '';
   const prepared = state.sanitizeForSpeech ? sanitizeTextForSpeech(raw) : raw.trim();
   const len = prepared.length;
+  const estDurationSec = len > 0 ? Math.max(1, Math.round(len / 13.5)) : 0;
 
-  let remainingLabel = 'Unlimited (0 credits)';
-  let costLabel = len > 0 ? `0 credits (Free · ${len.toLocaleString()} chars)` : '0 credits';
+  let overallLabel = 'Overall: Unlimited (Free)';
+  let usedLabel = 'Used: 0 credits';
+  let remainingLabel = 'Remaining: Unlimited';
+  let costLabel = len > 0 ? `This script: 0 credits · ${len.toLocaleString()} chars · ~${estDurationSec}s` : 'This script: 0 credits';
+  let progressPct = 100;
+  let progressClass = '';
   let locked = false;
   let lockProvider = null;
   let canSwitchHalf = false;
@@ -442,22 +495,35 @@ function updateEstimatorAndLock() {
   if (model.engineType === 'elevenlabs-proxy') {
     const factor = getElevenLabsModelCostFactor(state.elModelId);
     const estCredits = len > 0 ? Math.ceil(len * factor) : 0;
+    const chunks = chunkText(prepared, 1000);
     const pool = state.elInfo.keyPool || [];
+    const totalLimit = Number(state.elInfo.totalCharacterLimit) || 0;
+    const totalUsed = Number(state.elInfo.totalCharacterCount) || 0;
     const remaining = Number(state.elInfo.totalRemainingCredits) || 0;
     const activeKeys = pool.filter((k) => k.status === 'ready').length;
 
+    overallLabel = `Overall: ${totalLimit.toLocaleString()} credits`;
+    usedLabel = `Used: ${totalUsed.toLocaleString()} credits`;
     remainingLabel =
       pool.length === 0
-        ? 'ElevenLabs: 0 keys configured'
-        : `Remaining: ${remaining.toLocaleString()} credits (${activeKeys} ready / ${pool.length} key${pool.length === 1 ? '' : 's'})`;
-    costLabel = `This script: ~${estCredits.toLocaleString()} credits (${factor}x ${state.elModelId})`;
+        ? 'Remaining: 0 keys configured'
+        : `Remaining: ${remaining.toLocaleString()} credits (${activeKeys} key${activeKeys === 1 ? '' : 's'})`;
+    costLabel =
+      len > 0
+        ? `This script: ~${estCredits.toLocaleString()} cr (${len.toLocaleString()} chars × ${factor}x · ${chunks.length} chunk${chunks.length === 1 ? '' : 's'} · ~${estDurationSec}s)`
+        : 'This script: 0 credits';
+
+    progressPct = totalLimit > 0 ? Math.max(0, Math.min(100, Math.round((remaining / totalLimit) * 100))) : 0;
+    if (progressPct < 20) progressClass = 'is-amber';
 
     if (pool.length === 0 || activeKeys === 0) {
       locked = true;
       lockProvider = 'elevenlabs';
+      progressClass = 'is-rose';
     } else if (estCredits > remaining) {
       locked = true;
       lockProvider = 'elevenlabs';
+      progressClass = 'is-rose';
       if (factor > 0.5 && Math.ceil(len * 0.5) <= remaining) {
         canSwitchHalf = true;
       }
@@ -468,28 +534,49 @@ function updateEstimatorAndLock() {
     const chunks = chunkText(prepared);
     const activeModel = state.selectedGeminiModel || state.apiHealth.activeTtsModel || 'gemini-2.5-flash-preview-tts';
     const readyNow = valid.filter((k) => !(k.cooldownModels && k.cooldownModels[activeModel] > 0)).length;
-    remainingLabel = `Gemini: ${readyNow}/${valid.length} key(s) ready`;
-    costLabel = len > 0 ? `This script: ~${len.toLocaleString()} chars · ${chunks.length} chunk(s)` : '0 chars';
+    const estTokens = Math.ceil(len / 3.2);
+    overallLabel = `Overall: ${pool.length} Key(s) Pool (Free Tier)`;
+    usedLabel = `Used: ${state.sessionChars.toLocaleString()} chars / ${state.sessionCalls} calls`;
+    remainingLabel = `Remaining: ${readyNow}/${valid.length} keys ready`;
+    costLabel = len > 0 ? `This script: ${len.toLocaleString()} chars · ${chunks.length} call(s) · ~${estTokens} tok · ~${estDurationSec}s` : 'This script: 0 chars';
+    progressPct = valid.length > 0 ? Math.round((readyNow / valid.length) * 100) : 0;
+    if (progressPct < 50 && progressPct > 0) progressClass = 'is-amber';
     if (valid.length === 0 && state.apiHealth.statusCode !== null) {
       locked = true;
       lockProvider = 'gemini';
+      progressClass = 'is-rose';
     }
   } else if (model.engineType === 'groq-proxy') {
     const gr = (state.providers && state.providers.groq) || {};
-    remainingLabel = gr.configured ? `Groq: ${gr.keyCount || 1} key(s) active` : 'Groq: 0 keys configured';
-    costLabel = len > 0 ? `This script: ~${len.toLocaleString()} chars` : '0 chars';
+    const estTokens = Math.ceil(len / 4);
+    overallLabel = `Overall: ${gr.keyCount || 0} Groq Key(s)`;
+    usedLabel = `Used: session tracked`;
+    remainingLabel = gr.configured ? `Remaining: Active` : 'Remaining: 0 keys configured';
+    costLabel = len > 0 ? `This script: ${len.toLocaleString()} chars · ~${estTokens} tok · ~${estDurationSec}s` : 'This script: 0 chars';
+    progressPct = gr.configured ? 100 : 0;
     if (!gr.configured && state.apiHealth.statusCode !== null) {
       locked = true;
       lockProvider = 'groq';
+      progressClass = 'is-rose';
     }
   } else if (model.engineType === 'online-bridge') {
     const hf = (state.providers && state.providers.hf) || {};
-    remainingLabel = hf.ready ? `HF: ${hf.keyCount || 1} token(s) ready · ZeroGPU queue` : 'HF: Token not configured';
-    costLabel = len > 0 ? `This script: ~${len.toLocaleString()} chars` : '0 chars';
+    const chunks = chunkText(prepared);
+    overallLabel = `Overall: ${hf.keyCount || 0} HF Token(s) · Shared ZeroGPU`;
+    usedLabel = `Used: shared queue`;
+    remainingLabel = hf.ready ? `Remaining: Ready` : 'Remaining: Token not configured';
+    costLabel = len > 0 ? `This script: ${len.toLocaleString()} chars · ${chunks.length} chunk(s) · ~${estDurationSec}s` : 'This script: 0 chars';
+    progressPct = hf.ready ? 100 : 0;
   }
 
+  if (el.estOverall) el.estOverall.textContent = overallLabel;
+  if (el.estUsed) el.estUsed.textContent = usedLabel;
   el.estRemaining.textContent = remainingLabel;
   el.estCost.textContent = costLabel;
+  if (el.estProgressFill) {
+    el.estProgressFill.style.width = `${progressPct}%`;
+    el.estProgressFill.className = `progress-fill${progressClass ? ' ' + progressClass : ''}`;
+  }
   el.estimatorBar.classList.toggle('is-locked', locked);
   if (el.estAddKeyBtn) {
     el.estAddKeyBtn.classList.toggle('hidden', !locked);
@@ -668,22 +755,30 @@ function renderVoiceOptions() {
   }
 
   if (model.id === 'elevenlabs-tts') {
-    const voices = state.elInfo.voices || [];
+    const allVoices = state.elInfo.voices || [];
+    const q = String(state.elVoiceSearch || '').trim().toLowerCase();
+    // NEVER filter out ElevenLabs voices by Malayalam — multilingual voices speak Malayalam natively!
+    const voices = q
+      ? allVoices.filter((v) =>
+          `${v.name} ${v.accent} ${v.gender} ${v.category} ${v.useCase}`.toLowerCase().includes(q)
+        )
+      : allVoices;
+
     if (voices.length === 0) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = state.elInfo.configured ? 'Loading voices…' : 'Add ElevenLabs key';
+      opt.textContent = allVoices.length > 0 ? 'No matching voices' : (state.elInfo.configured ? 'Loading voices…' : 'Add ElevenLabs key');
       el.voiceSelect.appendChild(opt);
       return;
     }
-    if (!state.elVoiceId || !voices.some((v) => v.voiceId === state.elVoiceId)) {
-      state.elVoiceId = voices[0].voiceId;
+    if (!state.elVoiceId || !allVoices.some((v) => v.voiceId === state.elVoiceId)) {
+      state.elVoiceId = allVoices[0].voiceId;
     }
     for (const v of voices) {
       const opt = document.createElement('option');
       opt.value = v.voiceId;
-      const accent = v.labels && v.labels.accent ? ` · ${v.labels.accent}` : '';
-      opt.textContent = `${v.name}${accent}`;
+      const meta = [v.accent, v.gender].filter(Boolean).join(', ');
+      opt.textContent = meta ? `${v.name} (${meta})` : v.name;
       if (v.voiceId === state.elVoiceId) opt.selected = true;
       el.voiceSelect.appendChild(opt);
     }
@@ -794,6 +889,7 @@ function renderInspector() {
   }
   renderGeminiModelOptions();
   updateStyleModeHint();
+  updateAudioTagsBarVisibility();
 
   el.styleSection.classList.toggle('hidden', !model.supportsStyle);
   el.pitchRow.classList.toggle('hidden', model.engineType !== 'browser-native');
@@ -894,6 +990,33 @@ function maskLocalKey(raw) {
   return s.length >= 4 ? `…${s.slice(-4)}` : '…****';
 }
 
+function pickBestElevenLabsModelForLang(models, lang) {
+  if (!Array.isArray(models) || models.length === 0) return 'eleven_v4_turbo';
+  if (lang === 'ml') {
+    for (const pref of ['eleven_v4_turbo', 'eleven_v4', 'eleven_v3', 'eleven_multilingual_v2']) {
+      if (models.some((m) => m.modelId === pref)) return pref;
+    }
+  }
+  return models[0].modelId;
+}
+
+function updateAudioTagsBarVisibility() {
+  if (!el.audioTagsBar) return;
+  const model = getSelectedModel();
+  const show = model.engineType === 'elevenlabs-proxy' || model.engineType === 'gemini-proxy';
+  el.audioTagsBar.classList.toggle('hidden', !show);
+  if (el.audioTagModelNote) {
+    if (model.engineType === 'elevenlabs-proxy') {
+      const mObj = (state.elInfo.models || []).find((m) => m.modelId === state.elModelId);
+      const supportsTags = mObj ? Boolean(mObj.supportsAudioTags) : /v4|v3/.test(state.elModelId);
+      el.audioTagModelNote.classList.toggle('hidden', supportsTags);
+      el.audioTagModelNote.textContent = 'Audio tags work best on Eleven v4 Turbo / v4 / v3 — tags are auto-stripped on this model.';
+    } else {
+      el.audioTagModelNote.classList.add('hidden');
+    }
+  }
+}
+
 function renderElevenLabsControls() {
   if (el.elModelSelect) {
     const models = state.elInfo.models || [];
@@ -904,28 +1027,53 @@ function renderElevenLabsControls() {
       opt.textContent = state.elModelId;
       el.elModelSelect.appendChild(opt);
     } else {
-      if (!models.some((m) => m.modelId === state.elModelId)) {
-        state.elModelId = models[0].modelId;
+      const currentObj = models.find((m) => m.modelId === state.elModelId);
+      // Auto-select Malayalam-capable model (prefer eleven_v4_turbo) when Language is ml
+      if (!currentObj || (state.language === 'ml' && !currentObj.supportsMalayalam)) {
+        state.elModelId = pickBestElevenLabsModelForLang(models, state.language);
       }
       for (const m of models) {
         const opt = document.createElement('option');
         opt.value = m.modelId;
-        const mlTag = m.supportsMalayalam ? ' · ML' : '';
-        opt.textContent = `${m.name} (${m.costFactor}x${mlTag})`;
+        const badges = [`${m.costFactor}x`];
+        if (m.supportsMalayalam) badges.push('Malayalam');
+        if (m.supportsAudioTags) badges.push('Tags');
+        if (!m.supportsMalayalam) badges.push('English');
+        opt.textContent = `${m.name} (${badges.join(' · ')})`;
         if (m.modelId === state.elModelId) opt.selected = true;
         el.elModelSelect.appendChild(opt);
       }
     }
   }
+  if (el.elCustomVoiceId) el.elCustomVoiceId.value = state.elCustomVoiceId || '';
   if (el.elStabilitySlider && el.elStabilityValue) {
     el.elStabilitySlider.value = String(state.elStability);
     el.elStabilityValue.textContent = Number(state.elStability).toFixed(2);
   }
+  if (el.elSimilaritySlider && el.elSimilarityValue) {
+    el.elSimilaritySlider.value = String(state.elSimilarity);
+    el.elSimilarityValue.textContent = Number(state.elSimilarity).toFixed(2);
+  }
+  if (el.elStyleSlider && el.elStyleValue) {
+    el.elStyleSlider.value = String(state.elStyle);
+    el.elStyleValue.textContent = Number(state.elStyle).toFixed(2);
+  }
+  if (el.elSpeedSlider && el.elSpeedValue) {
+    el.elSpeedSlider.value = String(state.elSpeed);
+    el.elSpeedValue.textContent = `${Number(state.elSpeed).toFixed(2)}x`;
+  }
+  if (el.elSpeakerBoostToggle) el.elSpeakerBoostToggle.checked = Boolean(state.elSpeakerBoost);
+  if (el.elFormatSelect) el.elFormatSelect.value = state.elOutputFormat;
+  if (el.elLanguageSelect) el.elLanguageSelect.value = state.elLanguageCode;
+  if (el.elNormSelect) el.elNormSelect.value = state.elNorm;
+  if (el.elSeedInput) el.elSeedInput.value = state.elSeed;
+
   if (el.elCreditsHint) {
     el.elCreditsHint.textContent = state.elInfo.configured
-      ? `${(state.elInfo.totalRemainingCredits || 0).toLocaleString()} credits left across ${(state.elInfo.keyPool || []).length} key(s).`
+      ? `${(state.elInfo.totalRemainingCredits || 0).toLocaleString()} / ${(state.elInfo.totalCharacterLimit || 0).toLocaleString()} credits left.`
       : 'Add an ElevenLabs key in Key Pool Manager to enable.';
   }
+  updateAudioTagsBarVisibility();
 }
 
 async function refreshElevenLabsInfo() {
@@ -936,6 +1084,8 @@ async function refreshElevenLabsInfo() {
     state.elInfo = {
       configured: Boolean(data.configured),
       ok: Boolean(data.ok),
+      totalCharacterLimit: Number(data.totalCharacterLimit) || 0,
+      totalCharacterCount: Number(data.totalCharacterCount) || 0,
       totalRemainingCredits: Number(data.totalRemainingCredits) || 0,
       keyPool: Array.isArray(data.keyPool) ? data.keyPool : [],
       models: Array.isArray(data.models) ? data.models : [],
@@ -1170,6 +1320,7 @@ async function runHealthCheck({ testAll = false } = {}) {
   renderDirectorPanel();
   renderGeminiModelOptions();
   updateStyleModeHint();
+  updateAudioTagsBarVisibility();
   renderModels();
 }
 
@@ -1343,9 +1494,19 @@ async function handleGenerate() {
     return;
   }
 
+function getActiveElevenLabsVoiceId() {
+  const custom = (state.elCustomVoiceId || '').trim();
+  return custom || state.elVoiceId || '';
+}
+
   // ElevenLabs Cloud Proxy (/api/elevenlabs)
   if (model.engineType === 'elevenlabs-proxy') {
     const cleaned = state.sanitizeForSpeech ? sanitizeTextForSpeech(text) : text;
+    const activeVoiceId = getActiveElevenLabsVoiceId();
+    if (!activeVoiceId) {
+      showAlert('Select a Voice', 'Choose an ElevenLabs voice from the dropdown or enter a Custom Voice ID.');
+      return;
+    }
     const chunks =
       Array.isArray(state.directedChunks) && state.directedChunks.length > 0
         ? state.directedChunks.map((c) => c.text)
@@ -1357,10 +1518,17 @@ async function handleGenerate() {
         setGenerating(true, chunks.length > 1 ? `ElevenLabs ${i + 1}/${chunks.length}…` : 'Generating (ElevenLabs)…');
         const r = await elevenlabsProxy.synthesizeElevenLabs({
           text: chunks[i],
-          voiceId: state.elVoiceId,
+          voiceId: activeVoiceId,
           modelId: state.elModelId,
           stability: state.elStability,
-          speed: state.speed,
+          similarityBoost: state.elSimilarity,
+          styleExaggeration: state.elStyle,
+          useSpeakerBoost: state.elSpeakerBoost,
+          speed: state.elSpeed,
+          outputFormat: state.elOutputFormat,
+          languageCode: state.elLanguageCode,
+          applyTextNormalization: state.elNorm,
+          seed: state.elSeed,
           autoFailover: state.autoFailover,
           extraKeys: state.extraKeysByProvider.elevenlabs || []
         });
@@ -1371,7 +1539,7 @@ async function handleGenerate() {
       addHistoryEntry({
         text: cleaned,
         modelName: `ElevenLabs (${state.elModelId})`,
-        voice: state.elVoiceId,
+        voice: activeVoiceId,
         language: state.language,
         blobUrl: url
       });
@@ -2480,6 +2648,7 @@ function bindEvents() {
           ? 'നമസ്കാരം, ഇതാണ് ഈ ശബ്ദത്തിന്റെ ഒരു ചെറിയ പ്രിവ്യൂ.'
           : 'Hello, this is a quick preview of the selected voice.';
 
+      // Browser Native Speech
       if (model.engineType === 'browser-native') {
         browserSpeech.speak({
           text: sampleText,
@@ -2490,8 +2659,115 @@ function bindEvents() {
         });
         return;
       }
+
+      // ElevenLabs: 0-CREDIT official previewUrl!
+      if (model.engineType === 'elevenlabs-proxy') {
+        const activeVoiceId = getActiveElevenLabsVoiceId();
+        const vObj = (state.elInfo.voices || []).find((v) => v.voiceId === activeVoiceId);
+        if (vObj && vObj.previewUrl) {
+          stopAnyPlayback();
+          state.currentAudioUrl = vObj.previewUrl;
+          el.audioEl.src = vObj.previewUrl;
+          el.playPauseBtn.disabled = false;
+          el.seekBar.disabled = false;
+          el.audioEl.play().catch(() => {
+            showAlert('Preview Blocked', 'Browser blocked audio autoplay — press Play in the bottom player.');
+          });
+          return;
+        }
+        // Fallback tiny 2-word live sample if custom Voice ID has no previewUrl
+        const prevText = el.previewVoiceBtn.textContent;
+        el.previewVoiceBtn.textContent = '…';
+        el.previewVoiceBtn.disabled = true;
+        try {
+          const r = await elevenlabsProxy.synthesizeElevenLabs({
+            text: state.language === 'ml' ? 'നമസ്കാരം!' : 'Hello there!',
+            voiceId: activeVoiceId,
+            modelId: state.elModelId,
+            stability: state.elStability,
+            similarityBoost: state.elSimilarity,
+            extraKeys: state.extraKeysByProvider.elevenlabs || []
+          });
+          loadAudioBlob(r.blob, true);
+          refreshElevenLabsInfo();
+        } catch (err) {
+          showAlert('Preview Failed', err.message);
+        } finally {
+          el.previewVoiceBtn.textContent = prevText;
+          el.previewVoiceBtn.disabled = false;
+        }
+        return;
+      }
+
+      // edge-tts Local
+      if (model.id === 'edge-tts-local') {
+        if (!state.edgeLocalOnline) {
+          showAlert('edge-tts Offline', 'Start local backend (start-edge-backend.bat) to preview.');
+          return;
+        }
+        const prevText = el.previewVoiceBtn.textContent;
+        el.previewVoiceBtn.textContent = '…';
+        el.previewVoiceBtn.disabled = true;
+        try {
+          const r = await laptopDirect.synthesizeEdgeTts({
+            text: sampleText,
+            voice: state.edgeVoiceId,
+            rate: '+0%',
+            pitch: '+0Hz'
+          });
+          loadAudioBlob(r.blob, true);
+        } catch (err) {
+          showAlert('Preview Failed', err.message);
+        } finally {
+          el.previewVoiceBtn.textContent = prevText;
+          el.previewVoiceBtn.disabled = false;
+        }
+        return;
+      }
+
+      // Groq TTS
+      if (model.engineType === 'groq-proxy') {
+        const prevText = el.previewVoiceBtn.textContent;
+        el.previewVoiceBtn.textContent = '…';
+        el.previewVoiceBtn.disabled = true;
+        try {
+          const r = await groqProxy.synthesizeGroqTts({
+            text: 'Hello, this is a quick preview of Groq Orpheus.',
+            voice: state.groqVoice
+          });
+          loadAudioBlob(r.blob, true);
+        } catch (err) {
+          showAlert('Groq Preview Notice', `${err.message}${err.details ? ' ' + err.details : ''}`);
+        } finally {
+          el.previewVoiceBtn.textContent = prevText;
+          el.previewVoiceBtn.disabled = false;
+        }
+        return;
+      }
+
+      // Kokoro-82M Browser Direct
+      if (model.engineType === 'kokoro-browser') {
+        const prevText = el.previewVoiceBtn.textContent;
+        el.previewVoiceBtn.textContent = '…';
+        el.previewVoiceBtn.disabled = true;
+        try {
+          const r = await browserKokoro.synthesize({
+            text: 'Hello, this is a preview of Kokoro running in your browser.',
+            voice: state.kokoroVoice,
+            speed: state.speed
+          });
+          loadAudioBlob(r.blob, true);
+        } catch (err) {
+          showAlert('Kokoro Preview Failed', err.message);
+        } finally {
+          el.previewVoiceBtn.textContent = prevText;
+          el.previewVoiceBtn.disabled = false;
+        }
+        return;
+      }
+
       if (model.engineType !== 'gemini-proxy') {
-        showAlert('Preview Unavailable', 'Inline voice preview is available for Gemini TTS and Browser Native Speech.');
+        showAlert('Preview Unavailable', 'Select ElevenLabs, Gemini TTS, Groq TTS, Kokoro-82M, edge-tts Local, or Browser Native Speech to preview.');
         return;
       }
 
@@ -2519,7 +2795,10 @@ function bindEvents() {
           extraKeys: state.extraKeys
         });
         state.previewCache.set(cacheKey, res.blob);
+        state.sessionChars += sampleText.length;
+        state.sessionCalls += 1;
         loadAudioBlob(res.blob, true);
+        updateEstimatorAndLock();
       } catch (err) {
         showAlert('Voice Preview Failed', err.message || 'Could not generate preview.');
       } finally {
@@ -2645,6 +2924,7 @@ function bindEvents() {
       state.browserVoiceURI = el.voiceSelect.value;
     } else if (model.id === 'elevenlabs-tts') {
       state.elVoiceId = el.voiceSelect.value;
+      savePrefs();
     } else if (model.id === 'edge-tts-local') {
       state.edgeVoiceId = el.voiceSelect.value;
     } else if (model.id === 'groq-tts') {
@@ -2853,15 +3133,166 @@ function bindEvents() {
   if (el.elModelSelect) {
     el.elModelSelect.addEventListener('change', () => {
       state.elModelId = el.elModelSelect.value;
+      savePrefs();
+      updateAudioTagsBarVisibility();
       updateEstimatorAndLock();
+    });
+  }
+  if (el.elVoiceSearch) {
+    el.elVoiceSearch.addEventListener('input', () => {
+      state.elVoiceSearch = el.elVoiceSearch.value;
+      renderVoiceOptions();
+    });
+  }
+  if (el.elCustomVoiceId) {
+    el.elCustomVoiceId.addEventListener('input', () => {
+      state.elCustomVoiceId = el.elCustomVoiceId.value.trim();
+      savePrefs();
     });
   }
   if (el.elStabilitySlider) {
     el.elStabilitySlider.addEventListener('input', () => {
       state.elStability = Number(el.elStabilitySlider.value);
       if (el.elStabilityValue) el.elStabilityValue.textContent = state.elStability.toFixed(2);
+      savePrefs();
     });
   }
+  if (el.elSimilaritySlider) {
+    el.elSimilaritySlider.addEventListener('input', () => {
+      state.elSimilarity = Number(el.elSimilaritySlider.value);
+      if (el.elSimilarityValue) el.elSimilarityValue.textContent = state.elSimilarity.toFixed(2);
+      savePrefs();
+    });
+  }
+  if (el.elStyleSlider) {
+    el.elStyleSlider.addEventListener('input', () => {
+      state.elStyle = Number(el.elStyleSlider.value);
+      if (el.elStyleValue) el.elStyleValue.textContent = state.elStyle.toFixed(2);
+      savePrefs();
+    });
+  }
+  if (el.elSpeedSlider) {
+    el.elSpeedSlider.addEventListener('input', () => {
+      state.elSpeed = Number(el.elSpeedSlider.value);
+      if (el.elSpeedValue) el.elSpeedValue.textContent = `${state.elSpeed.toFixed(2)}x`;
+      savePrefs();
+    });
+  }
+  if (el.elSpeakerBoostToggle) {
+    el.elSpeakerBoostToggle.addEventListener('change', () => {
+      state.elSpeakerBoost = el.elSpeakerBoostToggle.checked;
+      savePrefs();
+    });
+  }
+  if (el.elFormatSelect) {
+    el.elFormatSelect.addEventListener('change', () => {
+      state.elOutputFormat = el.elFormatSelect.value;
+      savePrefs();
+    });
+  }
+  if (el.elLanguageSelect) {
+    el.elLanguageSelect.addEventListener('change', () => {
+      state.elLanguageCode = el.elLanguageSelect.value;
+      savePrefs();
+    });
+  }
+  if (el.elNormSelect) {
+    el.elNormSelect.addEventListener('change', () => {
+      state.elNorm = el.elNormSelect.value;
+      savePrefs();
+    });
+  }
+  if (el.elSeedInput) {
+    el.elSeedInput.addEventListener('input', () => {
+      state.elSeed = el.elSeedInput.value.trim();
+    });
+  }
+  if (el.elResetDefaultsBtn) {
+    el.elResetDefaultsBtn.addEventListener('click', () => {
+      state.elStability = 0.5;
+      state.elSimilarity = 0.75;
+      state.elStyle = 0;
+      state.elSpeed = 1;
+      state.elSpeakerBoost = true;
+      state.elOutputFormat = 'mp3_44100_128';
+      state.elLanguageCode = 'auto';
+      state.elNorm = 'auto';
+      state.elSeed = '';
+      state.elCustomVoiceId = '';
+      savePrefs();
+      renderElevenLabsControls();
+    });
+  }
+  if (el.autoTagBtn) {
+    el.autoTagBtn.addEventListener('click', async () => {
+      const text = el.scriptInput.value.trim();
+      if (!text) {
+        showAlert('Empty Script', 'Enter text before clicking Auto-Tag.');
+        return;
+      }
+      state.lastUntaggedText = el.scriptInput.value;
+      const prevLabel = el.autoTagBtn.textContent;
+      el.autoTagBtn.textContent = 'Tagging…';
+      el.autoTagBtn.disabled = true;
+      try {
+        const res = await fetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'auto-tag',
+            text,
+            language: state.language,
+            style: state.style,
+            brain: state.directorBrain || 'auto'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+        el.scriptInput.value = data.taggedText || text;
+        if (el.undoTagsBtn) el.undoTagsBtn.classList.remove('hidden');
+        if (el.clearTagsBtn) el.clearTagsBtn.classList.remove('hidden');
+        updateCounts();
+      } catch (err) {
+        showAlert('Auto-Tag Error', err.message);
+      } finally {
+        el.autoTagBtn.textContent = prevLabel;
+        el.autoTagBtn.disabled = false;
+      }
+    });
+  }
+  if (el.undoTagsBtn) {
+    el.undoTagsBtn.addEventListener('click', () => {
+      if (state.lastUntaggedText !== null) {
+        el.scriptInput.value = state.lastUntaggedText;
+        state.lastUntaggedText = null;
+        el.undoTagsBtn.classList.add('hidden');
+        updateCounts();
+      }
+    });
+  }
+  if (el.clearTagsBtn) {
+    el.clearTagsBtn.addEventListener('click', () => {
+      el.scriptInput.value = el.scriptInput.value
+        .replace(/\[(?:excited|warm|curious|serious|dramatic|whispers|whisper|laughs|laugh|sighs|sigh|pause|calm|confident|playful|sad|happy|expressive|gasp|chuckles)\]\s*/gi, '')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+      el.clearTagsBtn.classList.add('hidden');
+      updateCounts();
+    });
+  }
+  document.querySelectorAll('[data-insert-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tag = btn.dataset.insertTag + ' ';
+      const ta = el.scriptInput;
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || 0;
+      ta.value = ta.value.slice(0, start) + tag + ta.value.slice(end);
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = start + tag.length;
+      if (el.clearTagsBtn) el.clearTagsBtn.classList.remove('hidden');
+      updateCounts();
+    });
+  });
   if (el.addExtraKeyBtn) {
     el.addExtraKeyBtn.addEventListener('click', () => {
       const provider = state.keyPoolActiveProvider || 'gemini';

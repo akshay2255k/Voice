@@ -141,7 +141,29 @@
               <button type="button" class="chip" data-sample="manglish">Manglish</button>
               <button type="button" class="chip" data-sample="english">English</button>
             </div>
-            <button type="button" class="btn-link" id="clearTextBtn">Clear</button>
+            <div class="alert-actions">
+              <button type="button" class="chip chip-accent" id="autoTagBtn" title="Insert expressive audio tags using Groq (0 ElevenLabs credits)">
+                ✨ Auto-Tag
+              </button>
+              <button type="button" class="btn-link hidden" id="undoTagsBtn">Undo Tags</button>
+              <button type="button" class="btn-link hidden" id="clearTagsBtn">Clear Tags</button>
+              <button type="button" class="btn-link" id="clearTextBtn">Clear</button>
+            </div>
+          </div>
+
+          <div class="audio-tags-bar hidden" id="audioTagsBar">
+            <span class="chip-label">Tags:</span>
+            <button type="button" class="chip tag-chip" data-insert-tag="[excited]">[excited]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[warm]">[warm]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[curious]">[curious]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[serious]">[serious]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[dramatic]">[dramatic]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[whispers]">[whispers]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[laughs]">[laughs]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[sighs]">[sighs]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[pause]">[pause]</button>
+            <button type="button" class="chip tag-chip" data-insert-tag="[calm]">[calm]</button>
+            <span class="field-hint hidden" id="audioTagModelNote"></span>
           </div>
 
           <textarea
@@ -185,12 +207,21 @@
             <div class="director-list" id="directorList"></div>
           </div>
 
-          <!-- Live Credits & Usage Estimator Bar -->
+          <!-- Live Overall / Used / Remaining / Predicted Credit Bar -->
           <div class="estimator-bar" id="estimatorBar">
-            <div class="estimator-stats">
-              <span id="estRemaining">Remaining: Checking…</span>
-              <span class="meta-sep">·</span>
-              <span id="estCost">This script: 0 chars</span>
+            <div class="credit-meter-wrap">
+              <div class="estimator-stats">
+                <span id="estOverall">Overall: —</span>
+                <span class="meta-sep">·</span>
+                <span id="estUsed">Used: —</span>
+                <span class="meta-sep">·</span>
+                <span id="estRemaining">Remaining: Checking…</span>
+                <span class="meta-sep">·</span>
+                <span id="estCost">This script: 0 chars</span>
+              </div>
+              <div class="progress-track credit-progress">
+                <div class="progress-fill" id="estProgressFill" style="width:100%"></div>
+              </div>
             </div>
             <div class="estimator-actions">
               <button type="button" class="btn btn-ghost btn-sm hidden" id="estAddKeyBtn">
@@ -255,13 +286,91 @@
         </div>
 
         <div class="inspector-section hidden" id="elevenlabsSection">
+          <div class="slider-header">
+            <h2 class="section-title">ElevenLabs Studio</h2>
+            <button type="button" class="btn-link" id="elResetDefaultsBtn">Reset Defaults</button>
+          </div>
           <label class="field-label" for="elModelSelect">ElevenLabs Model</label>
           <select id="elModelSelect" class="select"></select>
+
+          <label class="field-label" for="elVoiceSearch" style="margin-top:4px;">Filter Voices</label>
+          <input type="text" id="elVoiceSearch" class="input" placeholder="Search name, accent, gender…" />
+
+          <details class="el-custom-voice">
+            <summary class="field-hint" style="cursor:pointer;">Use Custom Voice ID</summary>
+            <input type="text" id="elCustomVoiceId" class="input" placeholder="Paste ElevenLabs Voice ID (optional)" style="margin-top:6px;" />
+          </details>
+
           <div class="slider-header slider-gap">
             <label class="field-label" for="elStabilitySlider">Stability</label>
             <span class="slider-val" id="elStabilityValue">0.50</span>
           </div>
           <input type="range" id="elStabilitySlider" min="0" max="1" step="0.05" value="0.5" />
+
+          <div class="slider-header slider-gap">
+            <label class="field-label" for="elSimilaritySlider">Similarity Boost</label>
+            <span class="slider-val" id="elSimilarityValue">0.75</span>
+          </div>
+          <input type="range" id="elSimilaritySlider" min="0" max="1" step="0.05" value="0.75" />
+
+          <div class="slider-header slider-gap">
+            <label class="field-label" for="elStyleSlider">Style Exaggeration</label>
+            <span class="slider-val" id="elStyleValue">0.00</span>
+          </div>
+          <input type="range" id="elStyleSlider" min="0" max="1" step="0.05" value="0" />
+
+          <div class="slider-header slider-gap">
+            <label class="field-label" for="elSpeedSlider">Speed</label>
+            <span class="slider-val" id="elSpeedValue">1.00x</span>
+          </div>
+          <input type="range" id="elSpeedSlider" min="0.7" max="1.2" step="0.05" value="1" />
+
+          <label class="toggle-row">
+            <span>
+              <strong>Speaker Boost</strong>
+              <small>Enhances clarity and voice similarity</small>
+            </span>
+            <input type="checkbox" id="elSpeakerBoostToggle" checked />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+
+          <div class="el-grid">
+            <div>
+              <label class="field-label" for="elFormatSelect">Output Format</label>
+              <select id="elFormatSelect" class="select select-sm" style="width:100%;">
+                <option value="mp3_44100_128">MP3 44.1kHz 128k</option>
+                <option value="mp3_44100_192">MP3 44.1kHz 192k</option>
+                <option value="mp3_22050_32">MP3 22kHz 32k</option>
+                <option value="pcm_24000">WAV PCM 24kHz</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="elLanguageSelect">Language</label>
+              <select id="elLanguageSelect" class="select select-sm" style="width:100%;">
+                <option value="auto">Auto-detect</option>
+                <option value="ml">Malayalam (ml)</option>
+                <option value="en">English (en)</option>
+                <option value="hi">Hindi (hi)</option>
+                <option value="ta">Tamil (ta)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="el-grid">
+            <div>
+              <label class="field-label" for="elNormSelect">Normalization</label>
+              <select id="elNormSelect" class="select select-sm" style="width:100%;">
+                <option value="auto">Auto</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="elSeedInput">Seed (optional)</label>
+              <input type="number" id="elSeedInput" class="input" min="0" placeholder="Random" style="padding:6px 8px;font-size:12px;" />
+            </div>
+          </div>
+
           <p class="field-hint" id="elCreditsHint">Loading ElevenLabs credits…</p>
         </div>
 
